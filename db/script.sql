@@ -41,6 +41,14 @@ CREATE TABLE usuario (
     creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE sesion (
+    token_hash CHAR(64) PRIMARY KEY,
+    id_usuario INT NOT NULL REFERENCES usuario,
+    creada_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ultima_actividad TIMESTAMPTZ NOT NULL DEFAULT now(),
+    cerrada_en TIMESTAMPTZ
+);
+
 -- ================ DATOS DE PRUEBA ================
 INSERT INTO sucursal (nombre, direccion, telefono)
 VALUES ('Sucursal Central', 'Zona 1, Quetzaltenango', '77000000');
