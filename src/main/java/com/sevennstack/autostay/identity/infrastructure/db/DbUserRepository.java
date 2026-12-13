@@ -12,16 +12,16 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class DbUserRepository implements UserRepository {
     private static final String SELECT = """
-            SELECT u.id_usuario, u.username, u.password, r.nombre AS role_name,
-                   u.id_sucursal, u.estado, u.intentos_fallidos, u.bloqueado_hasta
-            FROM usuario u JOIN rol r ON r.id_rol = u.id_rol
+            SELECT u.id, u.username, u.password_hash, r.name AS role_name,
+                   u.branch_id, u.active, u.failed_attempts, u.locked_until
+            FROM user_account u JOIN role r ON r.id = u.role_id
             """;
     private static final RowMapper<User> MAPPER = (row, number) -> {
-        Timestamp lockedUntil = row.getTimestamp("bloqueado_hasta");
-        return new User(row.getInt("id_usuario"), row.getString("username"),
-                row.getString("password"), Role.valueOf(row.getString("role_name")),
-                row.getObject("id_sucursal", Integer.class), row.getBoolean("estado"),
-                row.getInt("intentos_fallidos"), lockedUntil == null ? null : lockedUntil.toInstant());
+        Timestamp lockedUntil = row.getTimestamp("locked_until");
+        return new User(row.getInt("id"), row.getString("username"),
+                row.getString("password_hash"), Role.valueOf(row.getString("role_name")),
+                row.getObject("branch_id", Integer.class), row.getBoolean("active"),
+                row.getInt("failed_attempts"), lockedUntil == null ? null : lockedUntil.toInstant());
     };
     private final JdbcTemplate jdbc;
 
@@ -37,13 +37,13 @@ public class DbUserRepository implements UserRepository {
 
     @Override
     public Optional<User> findById(int id) {
-        return jdbc.query(SELECT + " WHERE u.id_usuario = ?", MAPPER, id).stream().findFirst();
+        return jdbc.query(SELECT + " WHERE u.id = ?", MAPPER, id).stream().findFirst();
     }
 
     @Override
     public void saveLoginState(User account) {
         jdbc.update("""
-                UPDATE usuario SET intentos_fallidos = ?, bloqueado_hasta = ? WHERE id_usuario = ?
+                UPDATE user_account SET failed_attempts = ?, locked_until = ? WHERE id = ?
                 """, account.getFailedAttempts(), account.getLockedUntil() == null ? null
                 : Timestamp.from(account.getLockedUntil()), account.getId());
     }

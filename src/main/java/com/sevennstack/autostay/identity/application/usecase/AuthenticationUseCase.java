@@ -17,76 +17,76 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthenticationUseCase {
-    private final UserRepository users;
-    private final TokenCredentialRepository credentials;
-    private final PasswordHashService passwords;
-    private final TokenService tokens;
-    private final AuthenticationPolicy policy;
+    private final UserRepository userRepository;
+    private final TokenCredentialRepository tokenCredentialRepository;
+    private final PasswordHashService passwordHashService;
+    private final TokenService tokenService;
+    private final AuthenticationPolicy authenticationPolicy;
     private final Clock clock;
 
-    public AuthenticationUseCase(UserRepository users, TokenCredentialRepository credentials, PasswordHashService passwords, TokenService tokens, AuthenticationPolicy policy, Clock clock) {
-        this.users = users;
-        this.credentials = credentials;
-        this.passwords = passwords;
-        this.tokens = tokens;
-        this.policy = policy;
+    public AuthenticationUseCase(UserRepository userRepository, TokenCredentialRepository tokenCredentialRepository, PasswordHashService passwordHashService, TokenService tokenService, AuthenticationPolicy authenticationPolicy, Clock clock) {
+        this.userRepository = userRepository;
+        this.tokenCredentialRepository = tokenCredentialRepository;
+        this.passwordHashService = passwordHashService;
+        this.tokenService = tokenService;
+        this.authenticationPolicy = authenticationPolicy;
         this.clock = clock;
     }
 
     // A rejected login must still persist its failed-attempt counter and lock deadline.
     @Transactional(noRollbackFor = AuthenticationFailedException.class)
     public LoginResult login(String username, String password) {
-        var account = users.findByUsernameForUpdate(username);
+        var account = userRepository.findByUsernameForUpdate(username);
         if (account.isEmpty()) {
-            passwords.performDummyCheck(password);
+            passwordHashService.performDummyCheck(password);
             throw new AuthenticationFailedException();
         }
         User user = account.get();
         // Read time after acquiring the row lock, not before waiting for it.
         Instant now = clock.instant();
         if (!user.isActive() || user.isLockedAt(now)) {
-            passwords.performDummyCheck(password);
+            passwordHashService.performDummyCheck(password);
             throw new AuthenticationFailedException();
         }
-        if (!passwords.matches(password, user.getPasswordHash())) {
-            user.recordFailure(now, policy);
-            users.saveLoginState(user);
+        if (!passwordHashService.matches(password, user.getPasswordHash())) {
+            user.recordFailure(now, authenticationPolicy);
+            userRepository.saveLoginState(user);
             throw new AuthenticationFailedException();
         }
         user.resetFailures();
-        users.saveLoginState(user);
-        String token = tokens.generate();
-        Instant expiresAt = now.plus(policy.idleTimeout());
-        credentials.create(user.getId(), tokens.digest(token), now, expiresAt);
+        userRepository.saveLoginState(user);
+        String token = tokenService.generate();
+        Instant expiresAt = now.plus(authenticationPolicy.idleTimeout());
+        tokenCredentialRepository.create(user.getId(), tokenService.digest(token), now, expiresAt);
         return new LoginResult(token);
     }
 
     @Transactional(readOnly = true)
     public AuthenticatedUser authenticate(String token) {
-        TokenCredential credential = credentials.findByHash(tokens.digest(token)).orElseThrow(AuthenticationFailedException::new);
+        TokenCredential credential = tokenCredentialRepository.findByHash(tokenService.digest(token)).orElseThrow(AuthenticationFailedException::new);
         return validate(credential, clock.instant());
     }
 
     @Transactional
     public Instant registerActivity(String token) {
-        TokenCredential credential = credentials.findByHashForUpdate(tokens.digest(token)).orElseThrow(AuthenticationFailedException::new);
+        TokenCredential credential = tokenCredentialRepository.findByHashForUpdate(tokenService.digest(token)).orElseThrow(AuthenticationFailedException::new);
         Instant now = clock.instant();
         validate(credential, now);
-        Instant expiresAt = now.plus(policy.idleTimeout());
-        credentials.updateActivity(credential.getId(), now, expiresAt);
+        Instant expiresAt = now.plus(authenticationPolicy.idleTimeout());
+        tokenCredentialRepository.updateActivity(credential.getId(), now, expiresAt);
         return expiresAt;
     }
 
     @Transactional
     public void logout(String token) {
-        credentials.revoke(tokens.digest(token), clock.instant());
+        tokenCredentialRepository.revoke(tokenService.digest(token), clock.instant());
     }
 
     private AuthenticatedUser validate(TokenCredential credential, Instant now) {
         if (!credential.isValidAt(now)) {
             throw new AuthenticationFailedException();
         }
-        User user = users.findById(credential.getUserId())
+        User user = userRepository.findById(credential.getUserId())
                 .orElseThrow(AuthenticationFailedException::new);
         if (!user.isActive() || user.isLockedAt(now)) {
             throw new AuthenticationFailedException();

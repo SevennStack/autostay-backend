@@ -6,6 +6,8 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -21,7 +23,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 public class SecurityConfiguration {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            AuthenticationUseCase authentication, CorsConfigurationSource corsConfigurationSource) throws Exception {
+            AuthenticationUseCase authentication, CorsConfigurationSource corsConfigurationSource,
+            Environment environment) throws Exception {
         http.cors(cors -> cors.configurationSource(corsConfigurationSource))
                 // Tokens are accepted only in Authorization, never ambient cookies.
                 .csrf(AbstractHttpConfigurer::disable)
@@ -30,10 +33,15 @@ public class SecurityConfiguration {
                 .logout(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
-                        .requestMatchers("/api/admin/**").hasRole("ADMINISTRATOR")
-                        .anyRequest().authenticated())
+                .authorizeHttpRequests(auth -> {
+                    if (environment.acceptsProfiles(Profiles.of("local"))) {
+                        auth.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
+                                "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
+                    }
+                    auth.requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                            .requestMatchers("/api/admin/**").hasRole("ADMINISTRATOR")
+                            .anyRequest().authenticated();
+                })
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((request, response, exception) -> {
                             response.setStatus(401);

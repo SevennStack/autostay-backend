@@ -7,6 +7,15 @@ import com.sevennstack.autostay.identity.infrastructure.http.dto.LoginRequest;
 import com.sevennstack.autostay.identity.infrastructure.http.dto.LoginResponse;
 import com.sevennstack.autostay.identity.infrastructure.http.dto.UserResponse;
 import com.sevennstack.autostay.identity.infrastructure.security.BearerTokenAuthenticationFilter;
+import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/auth")
+@Tag(name = "Authentication", description = "Login, current user, activity renewal, and logout.")
 public class AuthenticationController {
     private final AuthenticationUseCase authentication;
 
@@ -29,6 +39,16 @@ public class AuthenticationController {
     }
 
     @PostMapping("/login")
+    @Operation(operationId = "login", summary = "Log in",
+            description = "Returns an opaque bearer token. Five consecutive failed attempts lock the account for ten minutes.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Authenticated; response contains only the token",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = LoginResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid request structure or username format",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "401", description = "Invalid credentials, inactive account, or locked account",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ApiError.class)))
+    })
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         var result = authentication.login(request.username(), request.password());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -36,18 +56,45 @@ public class AuthenticationController {
     }
 
     @GetMapping("/me")
+    @Operation(operationId = "getCurrentUser", summary = "Get the authenticated user")
+    @SecurityRequirement(name = "bearerAuth")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Current user identity, role, and branch",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = UserResponse.class))),
+            @ApiResponse(responseCode = "401", description = "Missing, invalid, expired, or revoked token; or unavailable account",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ApiError.class)))
+    })
     public ResponseEntity<UserResponse> me(@AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(UserResponse.from(user));
     }
 
     @PostMapping("/activity")
-    public ResponseEntity<ActivityResponse> activity(@RequestHeader(HttpHeaders.AUTHORIZATION) String header) {
+    @Operation(operationId = "registerActivity", summary = "Register user activity",
+            description = "Extends the inactivity deadline. Call on user interaction, not background dashboard polling.")
+    @SecurityRequirement(name = "bearerAuth")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Updated inactivity deadline",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ActivityResponse.class))),
+            @ApiResponse(responseCode = "401", description = "Missing, invalid, expired, or revoked token; or unavailable account",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ApiError.class)))
+    })
+    public ResponseEntity<ActivityResponse> activity(
+            @Parameter(hidden = true) @RequestHeader(HttpHeaders.AUTHORIZATION) String header) {
         var expiresAt = authentication.registerActivity(BearerTokenAuthenticationFilter.extractToken(header));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ActivityResponse(expiresAt));
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(@RequestHeader(HttpHeaders.AUTHORIZATION) String header) {
+    @Operation(operationId = "logout", summary = "Log out",
+            description = "Revokes the current token. Other independently issued tokens remain active.")
+    @SecurityRequirement(name = "bearerAuth")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Token revoked", content = @Content),
+            @ApiResponse(responseCode = "401", description = "Missing, invalid, expired, or revoked token; or unavailable account",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ApiError.class)))
+    })
+    public ResponseEntity<Void> logout(
+            @Parameter(hidden = true) @RequestHeader(HttpHeaders.AUTHORIZATION) String header) {
         authentication.logout(BearerTokenAuthenticationFilter.extractToken(header));
         return ResponseEntity.noContent().build();
     }
