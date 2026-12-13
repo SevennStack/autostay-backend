@@ -1,9 +1,10 @@
 package com.sevennstack.autostay.pricing.domain.dto;
 
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Objects;
+import java.util.Set;
 
 /**
  * Holds the stay details and configured values needed to calculate its price.
@@ -15,7 +16,8 @@ import java.util.Objects;
  * @param overtimeHourlyRate configured overtime price per hour
  * @param gracePeriod time after the shift when no overtime is charged
  * @param overtimeInterval length of each overtime pricing interval
- * @param weekendSurchargeRate surcharge rate applied based on the check-in day
+ * @param surchargeDays configured days when the surcharge applies
+ * @param surchargeRate surcharge rate applied on configured days
  */
 public record StayPricingInput(
         LocalDateTime checkIn,
@@ -25,21 +27,49 @@ public record StayPricingInput(
         BigDecimal overtimeHourlyRate,
         Duration gracePeriod,
         Duration overtimeInterval,
-        BigDecimal weekendSurchargeRate
+        Set<DayOfWeek> surchargeDays,
+        BigDecimal surchargeRate
 ) {
     /**
      * Checks that the stay details and configured pricing values are valid.
      */
     public StayPricingInput {
         // Make sure every required value is present.
-        Objects.requireNonNull(checkIn, "checkIn must not be null");
-        Objects.requireNonNull(checkOut, "checkOut must not be null");
-        Objects.requireNonNull(shiftDuration, "shiftDuration must not be null");
-        Objects.requireNonNull(shiftPrice, "shiftPrice must not be null");
-        Objects.requireNonNull(overtimeHourlyRate, "overtimeHourlyRate must not be null");
-        Objects.requireNonNull(gracePeriod, "gracePeriod must not be null");
-        Objects.requireNonNull(overtimeInterval, "overtimeInterval must not be null");
-        Objects.requireNonNull(weekendSurchargeRate, "weekendSurchargeRate must not be null");
+        if (checkIn == null) {
+            throw new NullPointerException("checkIn must not be null");
+        }
+        if (checkOut == null) {
+            throw new NullPointerException("checkOut must not be null");
+        }
+        if (shiftDuration == null) {
+            throw new NullPointerException("shiftDuration must not be null");
+        }
+        if (shiftPrice == null) {
+            throw new NullPointerException("shiftPrice must not be null");
+        }
+        if (overtimeHourlyRate == null) {
+            throw new NullPointerException("overtimeHourlyRate must not be null");
+        }
+        if (gracePeriod == null) {
+            throw new NullPointerException("gracePeriod must not be null");
+        }
+        if (overtimeInterval == null) {
+            throw new NullPointerException("overtimeInterval must not be null");
+        }
+        if (surchargeDays == null) {
+            throw new NullPointerException("surchargeDays must not be null");
+        }
+        if (surchargeRate == null) {
+            throw new NullPointerException("surchargeRate must not be null");
+        }
+
+        // Make sure configured surcharge days are present, then keep a safe copy.
+        for (DayOfWeek surchargeDay : surchargeDays) {
+            if (surchargeDay == null) {
+                throw new NullPointerException("surchargeDays must not contain null");
+            }
+        }
+        surchargeDays = Set.copyOf(surchargeDays);
 
         // Make sure the stay ends after it begins.
         if (checkOut.isBefore(checkIn)) {
@@ -61,8 +91,8 @@ public record StayPricingInput(
         if (shiftPrice.signum() < 0 || overtimeHourlyRate.signum() < 0) {
             throw new IllegalArgumentException("Prices must not be negative");
         }
-        if (weekendSurchargeRate.signum() < 0) {
-            throw new IllegalArgumentException("weekendSurchargeRate must not be negative");
+        if (surchargeRate.signum() < 0) {
+            throw new IllegalArgumentException("surchargeRate must not be negative");
         }
     }
 }

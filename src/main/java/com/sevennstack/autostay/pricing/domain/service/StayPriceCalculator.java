@@ -7,7 +7,7 @@ import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Objects;
+import java.util.Set;
 
 /**
  * Calculates stay prices from the supplied stay details and pricing values.
@@ -24,13 +24,16 @@ public class StayPriceCalculator {
      */
     public StayPriceBreakdown calculate(StayPricingInput input) {
         // Reject a missing input before reading its values.
-        Objects.requireNonNull(input, "input must not be null");
+        if (input == null) {
+            throw new NullPointerException("input must not be null");
+        }
 
-        // Use the check-in day to decide whether the weekend surcharge applies.
-        boolean weekendSurchargeApplied = isWeekend(input.checkIn().getDayOfWeek());
+        // Use the check-in day to decide whether a configured surcharge applies.
+        DayOfWeek checkInDay = input.checkIn().getDayOfWeek();
+        boolean surchargeApplied = isSurchargeDay(checkInDay, input.surchargeDays());
         BigDecimal multiplier = BigDecimal.ONE;
-        if (weekendSurchargeApplied) {
-            multiplier = BigDecimal.ONE.add(input.weekendSurchargeRate());
+        if (surchargeApplied) {
+            multiplier = BigDecimal.ONE.add(input.surchargeRate());
         }
 
         // Apply the same surcharge to the shift price and overtime rate.
@@ -49,7 +52,7 @@ public class StayPriceCalculator {
                 overtimeIntervals,
                 overtimeCharge,
                 shiftPrice.add(overtimeCharge),
-                weekendSurchargeApplied
+                surchargeApplied
         );
     }
 
@@ -116,14 +119,13 @@ public class StayPriceCalculator {
     }
 
     /**
-     * Checks whether a day is part of the configured weekend period.
+     * Checks whether a day is included in the configured surcharge days.
      *
      * @param dayOfWeek day to check
-     * @return true for Friday, Saturday, or Sunday
+     * @param surchargeDays configured days when the surcharge applies
+     * @return true when the day is configured for a surcharge
      */
-    private boolean isWeekend(DayOfWeek dayOfWeek) {
-        return dayOfWeek == DayOfWeek.FRIDAY
-                || dayOfWeek == DayOfWeek.SATURDAY
-                || dayOfWeek == DayOfWeek.SUNDAY;
+    private boolean isSurchargeDay(DayOfWeek dayOfWeek, Set<DayOfWeek> surchargeDays) {
+        return surchargeDays.contains(dayOfWeek);
     }
 }
