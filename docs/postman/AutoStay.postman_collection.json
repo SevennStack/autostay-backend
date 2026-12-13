@@ -1,0 +1,103 @@
+{
+  "info": {
+    "name": "AutoStay Authentication",
+    "description": "Initial authentication flow. Set local collection variables before running requests in order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "username", "value": "admin", "type": "string" },
+    { "key": "password", "value": "admin1234", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "01 - Login",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Login succeeds', () => pm.response.to.have.status(200));",
+            "if (pm.response.code === 200) {",
+            "  const body = pm.response.json();",
+            "  pm.test('Bearer token returned', () => {",
+            "    pm.expect(body.token).to.be.a('string').and.not.empty;",
+            "    pm.expect(Object.keys(body)).to.eql(['token']);",
+            "  });",
+            "  pm.collectionVariables.set('accessToken', body.token);",
+            "} else {",
+            "  pm.collectionVariables.unset('accessToken');",
+            "}"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "02 - Current User",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/me" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('Current user is returned', () => pm.response.to.have.status(200));"]
+        }
+      }]
+    },
+    {
+      "name": "03 - Register Activity",
+      "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/activity" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Activity is registered', () => pm.response.to.have.status(200));",
+            "if (pm.response.code === 200) {",
+            "  pm.test('New expiration returned', () => pm.expect(pm.response.json()).to.have.property('expiresAt'));",
+            "}"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "04 - Logout",
+      "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/logout" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('Logout succeeds', () => pm.response.to.have.status(204));"]
+        }
+      }]
+    },
+    {
+      "name": "05 - Reuse Revoked Token",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/me" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('Revoked token is rejected', () => pm.response.to.have.status(401));"]
+        }
+      }]
+    }
+  ]
+}

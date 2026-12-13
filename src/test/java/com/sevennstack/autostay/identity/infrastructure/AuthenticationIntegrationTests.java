@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.sevennstack.autostay.TestcontainersConfiguration;
 import com.sevennstack.autostay.identity.application.usecase.AuthenticationUseCase;
 import com.sevennstack.autostay.identity.domain.service.PasswordHashService;
+import com.sevennstack.autostay.shared.domain.enums.Role;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -19,6 +20,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -37,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.aMapWithSize;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -61,7 +65,7 @@ class AuthenticationIntegrationTests {
 
     @BeforeEach
     void setUp() {
-        jdbc.execute("TRUNCATE token_credential, usuario, sucursal RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE token_credential, user_account, branch RESTART IDENTITY CASCADE");
         clock.set(START);
         createUser(USERNAME, "ADMINISTRATOR");
     }
@@ -74,7 +78,7 @@ class AuthenticationIntegrationTests {
         assertThat(stored).matches("[a-f0-9]{64}").isNotEqualTo(token);
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(token)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.username").value(USERNAME))
-                .andExpect(jsonPath("$.role").value("ADMINISTRATOR"))
+                .andExpect(jsonPath("$.role").value("Administrador"))
                 .andExpect(jsonPath("$.password").doesNotExist());
     }
 
@@ -95,7 +99,7 @@ class AuthenticationIntegrationTests {
             loginRequest(USERNAME, "incorrect").andExpect(status().isUnauthorized());
         }
         assertThat(failedAttempts()).isEqualTo(5);
-        assertThat(jdbc.queryForObject("SELECT bloqueado_hasta FROM usuario", Timestamp.class).toInstant())
+        assertThat(jdbc.queryForObject("SELECT locked_until FROM user_account", Timestamp.class).toInstant())
                 .isEqualTo(START.plus(Duration.ofMinutes(10)));
         loginRequest(USERNAME, PASSWORD).andExpect(status().isUnauthorized());
         assertThat(failedAttempts()).isEqualTo(5);
@@ -108,7 +112,7 @@ class AuthenticationIntegrationTests {
         clock.set(START.plus(Duration.ofMinutes(10)));
         login();
         assertThat(failedAttempts()).isZero();
-        assertThat(jdbc.queryForObject("SELECT bloqueado_hasta FROM usuario", Timestamp.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT locked_until FROM user_account", Timestamp.class)).isNull();
     }
 
     @Test
@@ -117,7 +121,7 @@ class AuthenticationIntegrationTests {
         clock.set(START.plus(Duration.ofMinutes(10)));
         loginRequest(USERNAME, "incorrect").andExpect(status().isUnauthorized());
         assertThat(failedAttempts()).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT bloqueado_hasta FROM usuario", Timestamp.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT locked_until FROM user_account", Timestamp.class)).isNull();
     }
 
     @Test
@@ -150,7 +154,7 @@ class AuthenticationIntegrationTests {
 
     @Test
     void aTokenPersistenceFailureRollsBackTheSuccessfulLoginStateChange() {
-        jdbc.update("UPDATE usuario SET intentos_fallidos = 2");
+        jdbc.update("UPDATE user_account SET failed_attempts = 2");
         jdbc.execute("ALTER TABLE token_credential ADD CONSTRAINT simulate_insert_failure CHECK (false)");
         try {
             assertThatThrownBy(() -> authentication.login(USERNAME, PASSWORD))
@@ -164,15 +168,15 @@ class AuthenticationIntegrationTests {
 
     @Test
     void databaseRejectsPlaintextAndPrefixOnlyPasswordValues() {
-        assertThatThrownBy(() -> jdbc.update("UPDATE usuario SET password = ?", PASSWORD))
+        assertThatThrownBy(() -> jdbc.update("UPDATE user_account SET password_hash = ?", PASSWORD))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> jdbc.update("UPDATE usuario SET password = ?", "$2b$"))
+        assertThatThrownBy(() -> jdbc.update("UPDATE user_account SET password_hash = ?", "$2b$"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
     void bcryptHashesFromTheDbaPgcryptoApproachRemainCompatible() throws Exception {
-        jdbc.update("UPDATE usuario SET password = crypt(?, gen_salt('bf', 4))", PASSWORD);
+        jdbc.update("UPDATE user_account SET password_hash = crypt(?, gen_salt('bf', 4))", PASSWORD);
         login();
     }
 
@@ -184,17 +188,34 @@ class AuthenticationIntegrationTests {
                 .andReturn().getResponse().getContentAsString();
         String receptionistToken = JsonPath.read(response, "$.token");
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(receptionistToken)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("RECEPTIONIST"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("Recepcionista"));
         String administratorToken = login();
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(administratorToken)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("ADMINISTRATOR"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("Administrador"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "ADMINISTRATOR, Administrador",
+            "MANAGER, Gerente",
+            "RECEPTIONIST, Recepcionista",
+            "HOUSEKEEPER, Camarera",
+            "KITCHEN, Cocina"
+    })
+    void currentUserReturnsTheRoleNameFromTheRequirements(String roleCode, String expectedRole) throws Exception {
+        createUser("RoleUser", roleCode);
+        String response = loginRequest("RoleUser", PASSWORD).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String token = JsonPath.read(response, "$.token");
+        mvc.perform(get("/api/auth/me").header("Authorization", bearer(token)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value(expectedRole));
     }
 
     @Test
     void unknownAndInactiveUsersReceiveTheSameGenericError() throws Exception {
         loginRequest("UnknownUser", PASSWORD).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("invalid_credentials"));
-        jdbc.update("UPDATE usuario SET estado = false");
+        jdbc.update("UPDATE user_account SET active = false");
         loginRequest(USERNAME, PASSWORD).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("invalid_credentials"));
         assertThat(credentialCount()).isZero();
@@ -209,6 +230,15 @@ class AuthenticationIntegrationTests {
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/me").header("Authorization", "Basic unused"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void documentationIsDisabledOutsideTheLocalProfile() throws Exception {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v3/api-docs").with(user("documentation-reader")))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/swagger-ui/index.html").with(user("documentation-reader")))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -269,7 +299,7 @@ class AuthenticationIntegrationTests {
     @Test
     void deactivatingAUserImmediatelyRejectsExistingCredentials() throws Exception {
         String token = login();
-        jdbc.update("UPDATE usuario SET estado = false");
+        jdbc.update("UPDATE user_account SET active = false");
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(token)))
                 .andExpect(status().isUnauthorized());
     }
@@ -279,7 +309,7 @@ class AuthenticationIntegrationTests {
         String adminToken = login();
         mvc.perform(get("/api/admin/security-probe").header("Authorization", bearer(adminToken)))
                 .andExpect(status().isOk());
-        jdbc.update("UPDATE usuario SET id_rol = (SELECT id_rol FROM rol WHERE nombre = 'HOUSEKEEPER')");
+        jdbc.update("UPDATE user_account SET role_id = (SELECT id FROM role WHERE name = 'Camarera')");
         mvc.perform(get("/api/admin/security-probe").header("Authorization", bearer(adminToken)))
                 .andExpect(status().isForbidden());
     }
@@ -307,9 +337,9 @@ class AuthenticationIntegrationTests {
 
     private void createUser(String username, String role) {
         jdbc.update("""
-                INSERT INTO usuario (nombre_completo, username, password, id_rol)
-                SELECT ?, ?, ?, id_rol FROM rol WHERE nombre = ?
-                """, "Fictional Test User", username, passwords.hash(PASSWORD), role);
+                INSERT INTO user_account (full_name, username, password_hash, role_id)
+                SELECT ?, ?, ?, id FROM role WHERE name = ?
+                """, "Fictional Test User", username, passwords.hash(PASSWORD), Role.valueOf(role).getName());
     }
 
     private ResultActions loginRequest(String username, String password) throws Exception {
@@ -331,7 +361,7 @@ class AuthenticationIntegrationTests {
     }
 
     private int failedAttempts() {
-        return jdbc.queryForObject("SELECT intentos_fallidos FROM usuario WHERE username = ?", Integer.class, USERNAME);
+        return jdbc.queryForObject("SELECT failed_attempts FROM user_account WHERE username = ?", Integer.class, USERNAME);
     }
 
     private long credentialCount() {
