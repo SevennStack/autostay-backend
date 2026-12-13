@@ -3,15 +3,17 @@ package com.sevennstack.autostay.pricing.domain.service;
 import com.sevennstack.autostay.pricing.domain.dto.StayPriceBreakdown;
 import com.sevennstack.autostay.pricing.domain.dto.StayPricingInput;
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Tests stay price calculations, including overtime and weekend pricing.
+ * Tests stay price calculations, including overtime and configured surcharges.
  */
 class StayPriceCalculatorTests {
     private final StayPriceCalculator calculator = new StayPriceCalculator();
@@ -73,10 +75,10 @@ class StayPriceCalculatorTests {
     }
 
     /**
-     * Confirms that a Sunday check-in keeps weekend pricing after midnight.
+     * Confirms that configured surcharge pricing remains based on the check-in day.
      */
     @Test
-    void appliesWeekendSurchargeFromSundayCheckInAcrossMidnight() {
+    void appliesConfiguredSurchargeFromSundayCheckInAcrossMidnight() {
         // Calculate a stay that starts Sunday and ends Monday with overtime.
         LocalDateTime checkIn = LocalDateTime.of(2026, 12, 13, 23, 0);
         StayPriceBreakdown breakdown = calculator.calculate(input(
@@ -86,8 +88,8 @@ class StayPriceCalculatorTests {
                 "40.00"
         ));
 
-        // Confirm that weekend pricing applies to both the shift and overtime.
-        assertThat(breakdown.weekendSurchargeApplied()).isTrue();
+        // Confirm that configured surcharge pricing applies to both rates.
+        assertThat(breakdown.surchargeApplied()).isTrue();
         assertThat(breakdown.appliedShiftPrice()).isEqualByComparingTo("144.00");
         assertThat(breakdown.appliedOvertimeHourlyRate()).isEqualByComparingTo("48.00");
         assertThat(breakdown.overtimeCharge()).isEqualByComparingTo("12.00");
@@ -95,10 +97,10 @@ class StayPriceCalculatorTests {
     }
 
     /**
-     * Confirms that a Thursday check-in keeps weekday pricing after midnight.
+     * Confirms that an unconfigured check-in day has no surcharge after midnight.
      */
     @Test
-    void doesNotApplyWeekendSurchargeToThursdayCheckInAcrossMidnight() {
+    void doesNotApplyConfiguredSurchargeToThursdayCheckInAcrossMidnight() {
         // Calculate a stay that starts Thursday and ends Friday within the grace period.
         LocalDateTime checkIn = LocalDateTime.of(2026, 12, 10, 23, 0);
         StayPriceBreakdown breakdown = calculator.calculate(input(
@@ -108,10 +110,52 @@ class StayPriceCalculatorTests {
                 "40.00"
         ));
 
-        // Confirm that the weekend surcharge does not apply to a Thursday check-in.
-        assertThat(breakdown.weekendSurchargeApplied()).isFalse();
+        // Confirm that no surcharge applies when the check-in day is not configured.
+        assertThat(breakdown.surchargeApplied()).isFalse();
         assertThat(breakdown.appliedShiftPrice()).isEqualByComparingTo("120.00");
         assertThat(breakdown.totalPrice()).isEqualByComparingTo("120.00");
+    }
+
+    /**
+     * Confirms that the surcharge can be configured for a day outside the usual weekend.
+     */
+    @Test
+    void appliesSurchargeOnAnyConfiguredDay() {
+        // Configure Thursday as a surcharge day and calculate a Thursday stay.
+        LocalDateTime checkIn = LocalDateTime.of(2026, 12, 10, 10, 0);
+        StayPriceBreakdown breakdown = calculator.calculate(input(
+                checkIn,
+                checkIn.plusHours(3),
+                "120.00",
+                "40.00",
+                Set.of(DayOfWeek.THURSDAY)
+        ));
+
+        // Confirm that the surcharge uses the configured day and rate.
+        assertThat(breakdown.surchargeApplied()).isTrue();
+        assertThat(breakdown.appliedShiftPrice()).isEqualByComparingTo("144.00");
+        assertThat(breakdown.appliedOvertimeHourlyRate()).isEqualByComparingTo("48.00");
+    }
+
+    /**
+     * Confirms that an empty surcharge-day configuration applies no surcharge.
+     */
+    @Test
+    void doesNotApplySurchargeWhenNoDaysAreConfigured() {
+        // Pass an empty day set for a Sunday check-in.
+        LocalDateTime checkIn = LocalDateTime.of(2026, 12, 13, 10, 0);
+        StayPriceBreakdown breakdown = calculator.calculate(input(
+                checkIn,
+                checkIn.plusHours(3),
+                "120.00",
+                "40.00",
+                Set.of()
+        ));
+
+        // Confirm that an empty configuration keeps the original prices.
+        assertThat(breakdown.surchargeApplied()).isFalse();
+        assertThat(breakdown.appliedShiftPrice()).isEqualByComparingTo("120.00");
+        assertThat(breakdown.appliedOvertimeHourlyRate()).isEqualByComparingTo("40.00");
     }
 
     /**
@@ -137,6 +181,28 @@ class StayPriceCalculatorTests {
 
         assertThatThrownBy(() -> input(checkIn, checkIn.plusHours(3), "-1.00", "40.00"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Confirms that the calculator rejects a missing pricing input.
+     */
+    @Test
+    void rejectsNullPricingInput() {
+        // Check that the calculator reports the missing input clearly.
+        assertThatThrownBy(() -> calculator.calculate(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("input must not be null");
+    }
+
+    /**
+     * Confirms that the pricing input rejects a missing check-in time.
+     */
+    @Test
+    void rejectsNullCheckIn() {
+        // Check that the pricing input reports the missing check-in time clearly.
+        assertThatThrownBy(() -> input(null, LocalDateTime.of(2026, 12, 10, 13, 0), "120.00", "40.00"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("checkIn must not be null");
     }
 
     /**
@@ -177,7 +243,33 @@ class StayPriceCalculatorTests {
             String shiftPrice,
             String overtimeHourlyRate
     ) {
-        // Use fixed sample durations and surcharge values for the test input.
+        // Use the example surcharge days for the general test cases.
+        Set<DayOfWeek> surchargeDays = Set.of(
+                DayOfWeek.FRIDAY,
+                DayOfWeek.SATURDAY,
+                DayOfWeek.SUNDAY
+        );
+        return input(checkIn, checkOut, shiftPrice, overtimeHourlyRate, surchargeDays);
+    }
+
+    /**
+     * Creates pricing input with the supplied surcharge-day configuration.
+     *
+     * @param checkIn local date and time when the stay begins
+     * @param checkOut local date and time when the stay ends
+     * @param shiftPrice configured price for the shift
+     * @param overtimeHourlyRate configured overtime price per hour
+     * @param surchargeDays configured days when the surcharge applies
+     * @return validated pricing input
+     */
+    private StayPricingInput input(
+            LocalDateTime checkIn,
+            LocalDateTime checkOut,
+            String shiftPrice,
+            String overtimeHourlyRate,
+            Set<DayOfWeek> surchargeDays
+    ) {
+        // Build the input with sample prices and the requested surcharge days.
         return new StayPricingInput(
                 checkIn,
                 checkOut,
@@ -186,6 +278,7 @@ class StayPriceCalculatorTests {
                 new BigDecimal(overtimeHourlyRate),
                 Duration.ofMinutes(10),
                 Duration.ofMinutes(15),
+                surchargeDays,
                 new BigDecimal("0.20")
         );
     }
