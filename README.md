@@ -157,6 +157,17 @@ Credenciales de demostración: **`admin` / `admin1234`**, asignadas a **Sucursal
 
 Las solicitudes protegidas requieren `Authorization: Bearer <token>`.
 
+La respuesta de `/api/auth/me` devuelve el campo `role` en español, con los nombres del enunciado: `Administrador`, `Gerente`, `Recepcionista`, `Camarera` o `Cocina`. El frontend puede mostrarlos directamente. Por ejemplo, para la cuenta de demostración:
+
+```json
+{
+  "userId": 1,
+  "username": "admin",
+  "role": "Administrador",
+  "branchId": 1
+}
+```
+
 ## Documentación de la API
 
 Con el perfil `local` activo, tanto en Docker Compose como en la ejecución local:
@@ -191,6 +202,8 @@ Las pruebas de integración utilizan un contenedor aislado de PostgreSQL 18.7 me
 Las migraciones Flyway se ubican en `src/main/resources/db/migration` y siguen la convención `V<número>__<descripción>.sql`.
 
 El esquema utiliza nombres en inglés: `branch`, `role`, `user_account` y `token_credential`. Por ejemplo, los datos del usuario se guardan en `full_name`, `username`, `password_hash`, `role_id` y `branch_id`. La migración V3 renombra los identificadores originales conservando los datos y las relaciones; se aplica automáticamente al arrancar. No es necesario eliminar el volumen para actualizar una base existente.
+
+La migración V4 actualiza los valores de `role.name` a `Administrador`, `Gerente`, `Recepcionista`, `Camarera` y `Cocina`, conservando los IDs de los roles y las asignaciones de los usuarios. Estos mismos nombres se devuelven al frontend.
 
 ## Licencias de las dependencias
 

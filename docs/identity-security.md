@@ -23,7 +23,7 @@ Changes to review with the DBA:
 |---|---|
 | Standalone script with `BEGIN` / `COMMIT` | Flyway owns the migration transaction |
 | `DROP TABLE ... CASCADE` | Removed; migrations must preserve existing data |
-| One administrator role | Five stable role codes: `ADMINISTRATOR`, `MANAGER`, `RECEPTIONIST`, `HOUSEKEEPER`, `KITCHEN` |
+| One administrator role | Five role names stored in Spanish: `Administrador`, `Gerente`, `Recepcionista`, `Camarera`, `Cocina` |
 | Generated IDs in initial seed references | V1 creates fresh tables and inserts the administrator role and initial branch first, giving each ID 1 |
 | BCrypt-prefix-only password check | Complete BCrypt-format check for supported `$2a$`, `$2b$`, and `$2y$` variants |
 | Demo administrator and branch | Included in V1 with `INSERT ... VALUES`; demo password is hashed with `pgcrypto` |
@@ -37,6 +37,9 @@ Migrations:
 1. `V1__create_branches_roles_and_users.sql`
 2. `V2__create_token_credentials.sql`
 3. `V3__rename_identity_schema_to_english.sql`
+4. `V4__translate_role_names_to_spanish.sql`
+
+V4 updates `role.name` in place, preserving role IDs and user assignments. Schema identifiers stay English; the role catalog values follow the Spanish assignment names.
 
 Coordinate these versions with the DBA before merging. These migrations initialize a schema managed by Flyway; do not run the original standalone creation script first. If those tables already exist outside Flyway, agree on a separate adoption migration rather than dropping them or silently enabling baselining.
 
@@ -114,6 +117,18 @@ Use `Authorization: Bearer <opaque-token>` for subsequent requests. Responses ne
 
 To retrieve the current user, call `GET /api/auth/me`. The bearer filter authenticates each request and places `AuthenticatedUser` in Spring's `SecurityContext`. The controller receives it through `@AuthenticationPrincipal`; login does not return user details. This is the Spring security context, not a separate custom domain service.
 
+The database's `role.name` and the HTTP response's `role` field use the Spanish names from the assignment for direct frontend display:
+
+| Internal role code | Database name / API `role` value |
+|---|---|
+| `ADMINISTRATOR` | `Administrador` |
+| `MANAGER` | `Gerente` |
+| `RECEPTIONIST` | `Recepcionista` |
+| `HOUSEKEEPER` | `Camarera` |
+| `KITCHEN` | `Cocina` |
+
+Java enum constants and Spring Security authorities use the internal English codes. The persistence adapter resolves Spanish database names through `Role.fromName`; HTTP responses use `Role.getName`. HTTP field names remain English.
+
 Errors use a `code` field:
 
 - `400 invalid_request`: invalid request structure.
@@ -132,7 +147,7 @@ V1 inserts the DBA's fictional demo data:
 | Username | `admin` |
 | Demo password | `admin1234` |
 | Full name | `Administrador` |
-| Role code | `ADMINISTRATOR` |
+| Role name | `Administrador` |
 | Branch | `Sucursal Central` |
 | Address | `Zona 1, Quetzaltenango` |
 | Phone | `77000000` |

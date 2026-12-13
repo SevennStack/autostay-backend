@@ -8,7 +8,7 @@ Make sure PostgreSQL is running and `.env` contains its connection settings. Sta
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Flyway applies V1 on initialization, including the demo account: username `admin`, password `admin1234`, role `ADMINISTRATOR`, assigned to `Sucursal Central`.
+Flyway applies the migrations on initialization, including the demo account: username `admin`, password `admin1234`, role `Administrador`, assigned to `Sucursal Central`. V4 stores role names in Spanish.
 
 ## 2. Import the Collection
 
@@ -54,7 +54,7 @@ GET {{baseUrl}}/api/auth/me
 Authorization: Bearer {{accessToken}}
 ```
 
-Expected: **200 OK**, containing the user ID, username, role, and the ID of `Sucursal Central`.
+Expected: **200 OK**, containing the user ID, username, role (`Administrador` for the demo account), and the ID of `Sucursal Central`. API role values are `Administrador`, `Gerente`, `Recepcionista`, `Camarera`, and `Cocina`.
 
 ## 5. Register Activity
 

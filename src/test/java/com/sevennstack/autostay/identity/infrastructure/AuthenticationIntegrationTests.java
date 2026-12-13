@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.sevennstack.autostay.TestcontainersConfiguration;
 import com.sevennstack.autostay.identity.application.usecase.AuthenticationUseCase;
 import com.sevennstack.autostay.identity.domain.service.PasswordHashService;
+import com.sevennstack.autostay.shared.domain.enums.Role;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -19,6 +20,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -75,7 +78,7 @@ class AuthenticationIntegrationTests {
         assertThat(stored).matches("[a-f0-9]{64}").isNotEqualTo(token);
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(token)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.username").value(USERNAME))
-                .andExpect(jsonPath("$.role").value("ADMINISTRATOR"))
+                .andExpect(jsonPath("$.role").value("Administrador"))
                 .andExpect(jsonPath("$.password").doesNotExist());
     }
 
@@ -185,10 +188,27 @@ class AuthenticationIntegrationTests {
                 .andReturn().getResponse().getContentAsString();
         String receptionistToken = JsonPath.read(response, "$.token");
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(receptionistToken)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("RECEPTIONIST"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("Recepcionista"));
         String administratorToken = login();
         mvc.perform(get("/api/auth/me").header("Authorization", bearer(administratorToken)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("ADMINISTRATOR"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("Administrador"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "ADMINISTRATOR, Administrador",
+            "MANAGER, Gerente",
+            "RECEPTIONIST, Recepcionista",
+            "HOUSEKEEPER, Camarera",
+            "KITCHEN, Cocina"
+    })
+    void currentUserReturnsTheRoleNameFromTheRequirements(String roleCode, String expectedRole) throws Exception {
+        createUser("RoleUser", roleCode);
+        String response = loginRequest("RoleUser", PASSWORD).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String token = JsonPath.read(response, "$.token");
+        mvc.perform(get("/api/auth/me").header("Authorization", bearer(token)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value(expectedRole));
     }
 
     @Test
@@ -289,7 +309,7 @@ class AuthenticationIntegrationTests {
         String adminToken = login();
         mvc.perform(get("/api/admin/security-probe").header("Authorization", bearer(adminToken)))
                 .andExpect(status().isOk());
-        jdbc.update("UPDATE user_account SET role_id = (SELECT id FROM role WHERE name = 'HOUSEKEEPER')");
+        jdbc.update("UPDATE user_account SET role_id = (SELECT id FROM role WHERE name = 'Camarera')");
         mvc.perform(get("/api/admin/security-probe").header("Authorization", bearer(adminToken)))
                 .andExpect(status().isForbidden());
     }
@@ -319,7 +339,7 @@ class AuthenticationIntegrationTests {
         jdbc.update("""
                 INSERT INTO user_account (full_name, username, password_hash, role_id)
                 SELECT ?, ?, ?, id FROM role WHERE name = ?
-                """, "Fictional Test User", username, passwords.hash(PASSWORD), role);
+                """, "Fictional Test User", username, passwords.hash(PASSWORD), Role.valueOf(role).getName());
     }
 
     private ResultActions loginRequest(String username, String password) throws Exception {

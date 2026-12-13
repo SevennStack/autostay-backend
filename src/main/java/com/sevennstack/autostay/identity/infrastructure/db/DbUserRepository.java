@@ -19,7 +19,7 @@ public class DbUserRepository implements UserRepository {
     private static final RowMapper<User> MAPPER = (row, number) -> {
         Timestamp lockedUntil = row.getTimestamp("locked_until");
         return new User(row.getInt("id"), row.getString("username"),
-                row.getString("password_hash"), Role.valueOf(row.getString("role_name")),
+                row.getString("password_hash"), Role.fromName(row.getString("role_name")),
                 row.getObject("branch_id", Integer.class), row.getBoolean("active"),
                 row.getInt("failed_attempts"), lockedUntil == null ? null : lockedUntil.toInstant());
     };

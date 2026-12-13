@@ -35,11 +35,17 @@ class DemoDataIntegrationTests {
                 WHERE u.username = 'admin'
                 """);
         assertThat(row.get("full_name")).isEqualTo("Administrador");
-        assertThat(row.get("role_name")).isEqualTo("ADMINISTRATOR");
+        assertThat(row.get("role_name")).isEqualTo("Administrador");
         assertThat(row.get("branch_name")).isEqualTo("Sucursal Central");
         assertThat(row.get("address")).isEqualTo("Zona 1, Quetzaltenango");
         assertThat(row.get("phone")).isEqualTo("77000000");
         assertThat((String) row.get("password_hash")).startsWith("$2").isNotEqualTo("admin1234");
+    }
+
+    @Test
+    void roleCatalogUsesTheNamesFromTheRequirements() {
+        assertThat(jdbc.queryForList("SELECT name FROM role ORDER BY id", String.class))
+                .containsExactly("Administrador", "Gerente", "Recepcionista", "Camarera", "Cocina");
     }
 
     @Test
@@ -53,7 +59,7 @@ class DemoDataIntegrationTests {
         mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username").value("admin"))
-                .andExpect(jsonPath("$.role").value("ADMINISTRATOR"))
+                .andExpect(jsonPath("$.role").value("Administrador"))
                 .andExpect(jsonPath("$.branchId").isNumber());
     }
 }
