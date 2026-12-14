@@ -158,6 +158,22 @@ For room assignment, the proposed strategy remains `READ COMMITTED`, a row lock,
 
 ## Migrations and Tests
 
+### Collection endpoints
+
+- Growing operational collections must be filtered, sorted and paginated in the database, not loaded completely for in-memory/frontend filtering.
+- Use zero-based `page`, `size` default 20 (maximum 100), explicit sort allowlists and deterministic id tie-breaking. Reject invalid parameters with `400 invalid_request`.
+- Return `content`, `page`, `size`, `totalElements`, `totalPages`, `first`, `last`; total counts use the same filters and authorization scope as content. Parameterize all SQL values.
+- Small reference catalogs can remain arrays when their complete contents are required for selectors; document this explicitly.
+- Rooms provides the JDBC reference implementation. Document query parameters and response shapes in Swagger so API consumers can integrate pagination and filters. Keep domain pagination types independent of Spring Data/JPA.
+
+### Repository and error responsibilities
+
+- Give each aggregate/catalog its own repository contract and JDBC implementation; do not put branch/type/rate CRUD into the room repository. Use cases can coordinate several repository contracts to check references. Joins and bounded batch lookups are valid when needed for a query.
+- Growing list operations must accept a bounded search/page query and return `PageResult`; do not expose unbounded `findAll` methods. `findById` is a targeted lookup and does not need pagination. Small, explicitly documented reference catalogs may use a complete `findCatalog` operation.
+- Use generic shared business-error categories (`InvalidRequestException`, `ResourceNotFoundException`, `ConflictException`, `ForbiddenException`) with a stable machine-readable resource-specific code. HTTP translation belongs in `GlobalExceptionHandler`, not in the domain. Do not add a module-specific exception merely to select an HTTP status.
+
+### Schema and verification
+
 - Put versioned Flyway scripts in `src/main/resources/db/migration`.
 - Coordinate migration numbers and never rewrite an applied shared migration.
 - Let Flyway own schema changes and use Hibernate validation for JPA mappings.
