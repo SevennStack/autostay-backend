@@ -56,4 +56,10 @@ public class DbTokenCredentialRepository implements TokenCredentialRepository {
         jdbc.update("UPDATE token_credential SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
                 Timestamp.from(now), tokenHash);
     }
+
+    @Override
+    public void revokeAllForUser(int userId, Instant now) {
+        jdbc.update("UPDATE token_credential SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                Timestamp.from(now), userId);
+    }
 }

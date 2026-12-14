@@ -10,4 +10,5 @@ public interface TokenCredentialRepository {
     Optional<TokenCredential> findByHashForUpdate(String tokenHash);
     void updateActivity(long id, Instant now, Instant expiresAt);
     void revoke(String tokenHash, Instant now);
+    void revokeAllForUser(int userId, Instant now);
 }

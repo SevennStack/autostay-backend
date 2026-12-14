@@ -13,6 +13,7 @@ import lombok.Getter;
 @AllArgsConstructor
 public class User {
     private int id;
+    private String fullName;
     private String username;
     private String passwordHash;
     private Role role;
@@ -20,6 +21,23 @@ public class User {
     private boolean active;
     private int failedAttempts;
     private Instant lockedUntil;
+    private Instant createdAt;
+
+    public void updateProfile(String fullName, String username, Role role, Integer branchId) {
+        this.fullName = fullName;
+        this.username = username;
+        this.role = role;
+        this.branchId = branchId;
+    }
+
+    public void changePassword(String passwordHash) {
+        this.passwordHash = passwordHash;
+        resetFailures();
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+    }
 
     public boolean isLockedAt(Instant now) {
         return lockedUntil != null && now.isBefore(lockedUntil);
