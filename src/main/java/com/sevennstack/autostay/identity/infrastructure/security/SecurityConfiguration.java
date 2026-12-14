@@ -40,6 +40,8 @@ public class SecurityConfiguration {
                     }
                     auth.requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                             .requestMatchers("/api/admin/**").hasRole("ADMINISTRATOR")
+                            .requestMatchers(HttpMethod.GET, "/api/rooms", "/api/branches", "/api/room-types")
+                                .hasAnyRole("ADMINISTRATOR", "MANAGER", "RECEPTIONIST")
                             .anyRequest().authenticated();
                 })
                 .exceptionHandling(errors -> errors
