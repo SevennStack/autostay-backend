@@ -1,0 +1,284 @@
+package com.sevennstack.autostay.pricing.application.usecase;
+
+import com.sevennstack.autostay.pricing.application.model.PricingAdminConfiguration;
+import com.sevennstack.autostay.pricing.domain.dto.PricingChanges;
+import com.sevennstack.autostay.pricing.domain.dto.StayPriceBreakdown;
+import com.sevennstack.autostay.pricing.domain.dto.StayPricingConfiguration;
+import com.sevennstack.autostay.pricing.domain.dto.StayPricingInput;
+import com.sevennstack.autostay.pricing.domain.repository.PricingRepository;
+import com.sevennstack.autostay.pricing.domain.service.StayPriceCalculator;
+import com.sevennstack.autostay.rooms.domain.repository.RoomTypeRepository;
+import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
+import com.sevennstack.autostay.shared.domain.enums.Role;
+import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
+import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
+import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Coordinates pricing quotes and administrative configuration changes. */
+@Service
+@Transactional(readOnly = true)
+public class PricingUseCase {
+    private static final BigDecimal MAX_PERCENTAGE = BigDecimal.valueOf(100);
+
+    private final PricingRepository pricingRepository;
+    private final RoomTypeRepository roomTypeRepository;
+    private final StayPriceCalculator calculator;
+    private final Clock clock;
+
+    /** Creates the pricing use case with its required ports and clock.
+     *
+     * @param pricingRepository pricing configuration persistence
+     * @param roomTypeRepository room type catalog access
+     * @param calculator stay price calculation contract
+     * @param clock source of the current date
+     */
+    public PricingUseCase(PricingRepository pricingRepository, RoomTypeRepository roomTypeRepository,
+            StayPriceCalculator calculator, Clock clock) {
+        this.pricingRepository = pricingRepository;
+        this.roomTypeRepository = roomTypeRepository;
+        this.calculator = calculator;
+        this.clock = clock;
+    }
+
+    /** Quotes the price for a stay using the configuration effective at check-in.
+     *
+     * @param actor authenticated user requesting the quote
+     * @param roomTypeId selected room type
+     * @param stayShiftId selected stay shift
+     * @param checkIn local check-in date and time
+     * @param checkOut local check-out date and time
+     * @return calculated price breakdown
+     */
+    public StayPriceBreakdown quote(AuthenticatedUser actor, int roomTypeId, int stayShiftId,
+            LocalDateTime checkIn, LocalDateTime checkOut) {
+        requirePricingReader(actor);
+
+        // Validate identifiers and the requested time range before reading configuration.
+        if (roomTypeId <= 0 || stayShiftId <= 0) {
+            throw new InvalidRequestException();
+        }
+        if (checkIn == null || checkOut == null) {
+            throw new InvalidRequestException();
+        }
+        if (checkOut.isBefore(checkIn)) {
+            throw new InvalidRequestException();
+        }
+        if (roomTypeRepository.findById(roomTypeId).isEmpty()) {
+            throw new ResourceNotFoundException("room_type_not_found");
+        }
+
+        // Select rates and surcharge using the check-in date and weekday.
+        LocalDate pricingDate = checkIn.toLocalDate();
+        int isoDay = checkIn.getDayOfWeek().getValue();
+        var configurationResult = pricingRepository.findConfiguration(
+                roomTypeId, stayShiftId, pricingDate, isoDay);
+        if (configurationResult.isEmpty()) {
+            throw new ResourceNotFoundException("pricing_configuration_not_found");
+        }
+        StayPricingConfiguration configuration = configurationResult.get();
+        BigDecimal surchargeRate = configuration.surchargePercentage().movePointLeft(2);
+
+        // Pass resolved values to the pricing contract for calculation.
+        StayPricingInput input = new StayPricingInput(checkIn, checkOut, configuration.shiftDuration(),
+                configuration.shiftPrice(), configuration.overtimeHourlyRate(),
+                surchargeRate);
+        return calculator.calculate(input);
+    }
+
+    /** Returns current pricing configuration for an administrator.
+     *
+     * @param actor authenticated user requesting the configuration
+     * @return room types, shifts, rates, and surcharge percentages
+     */
+    public PricingAdminConfiguration getRates(AuthenticatedUser actor) {
+        requireAdministrator(actor);
+        LocalDate today = LocalDate.now(clock);
+
+        // Gather each part of the current catalog into one response model.
+        var roomTypes = roomTypeRepository.findCatalog();
+        var shifts = pricingRepository.findShifts();
+        var rates = pricingRepository.findRates(today);
+        var overtimeRates = pricingRepository.findOvertimeRates(today);
+        var surchargeDays = pricingRepository.findSurchargeDays();
+        return new PricingAdminConfiguration(roomTypes, shifts, rates, overtimeRates, surchargeDays);
+    }
+
+    /** Validates and saves a complete administrative pricing update.
+     *
+     * @param actor authenticated user submitting the update
+     * @param changes new rates and surcharge percentages
+     * @return saved configuration effective today
+     */
+    @Transactional
+    public PricingAdminConfiguration saveRates(AuthenticatedUser actor, PricingChanges changes) {
+        requireAdministrator(actor);
+        validateChanges(changes);
+
+        // Persist new values with today's effective date, then return the refreshed view.
+        pricingRepository.save(changes, LocalDate.now(clock));
+        return getRates(actor);
+    }
+
+    /** Checks that an update contains a complete and valid pricing catalog.
+     *
+     * @param changes submitted configuration
+     */
+    private void validateChanges(PricingChanges changes) {
+        if (changes == null) {
+            throw new InvalidRequestException();
+        }
+        if (changes.rates() == null || changes.overtime() == null || changes.surchargeDays() == null) {
+            throw new InvalidRequestException();
+        }
+        if (changes.rates().isEmpty() || changes.overtime().isEmpty() || changes.surchargeDays().size() != 7) {
+            throw new InvalidRequestException();
+        }
+
+        // Load valid identifiers to reject references outside the current catalogs.
+        Set<Integer> roomTypeIds = new HashSet<>();
+        for (var roomType : roomTypeRepository.findCatalog()) {
+            roomTypeIds.add(roomType.id());
+        }
+
+        Set<Integer> shiftIds = new HashSet<>();
+        for (var shift : pricingRepository.findShifts()) {
+            shiftIds.add(shift.id());
+        }
+
+        if (roomTypeIds.isEmpty() || shiftIds.isEmpty()) {
+            throw new InvalidRequestException();
+        }
+
+        validateRates(changes.rates(), roomTypeIds, shiftIds);
+        validateOvertimeRates(changes.overtime(), roomTypeIds);
+        validateSurcharges(changes.surchargeDays());
+    }
+
+    /** Validates base rates and requires one entry per room type and shift.
+     *
+     * @param rates submitted base rates
+     * @param roomTypeIds known room type identifiers
+     * @param shiftIds known stay shift identifiers
+     */
+    private void validateRates(List<PricingChanges.RateChange> rates, Set<Integer> roomTypeIds,
+            Set<Integer> shiftIds) {
+        Set<String> rateKeys = new HashSet<>();
+        for (PricingChanges.RateChange rate : rates) {
+            if (rate == null) {
+                throw new InvalidRequestException();
+            }
+            if (!roomTypeIds.contains(rate.roomTypeId()) || !shiftIds.contains(rate.stayShiftId())) {
+                throw new InvalidRequestException();
+            }
+            if (rate.amount() == null || rate.amount().signum() <= 0) {
+                throw new InvalidRequestException();
+            }
+
+            // Track each room-type/shift pair to reject duplicates.
+            String rateKey = rate.roomTypeId() + ":" + rate.stayShiftId();
+            if (!rateKeys.add(rateKey)) {
+                throw new InvalidRequestException();
+            }
+        }
+
+        // Ensure every room type has a rate for every configured shift.
+        int expectedRateCount = roomTypeIds.size() * shiftIds.size();
+        if (rateKeys.size() != expectedRateCount) {
+            throw new InvalidRequestException();
+        }
+    }
+
+    /** Validates one overtime rate for every room type.
+     *
+     * @param rates submitted overtime rates
+     * @param roomTypeIds known room type identifiers
+     */
+    private void validateOvertimeRates(List<PricingChanges.OvertimeRateChange> rates, Set<Integer> roomTypeIds) {
+        Set<Integer> overtimeRoomTypes = new HashSet<>();
+        for (PricingChanges.OvertimeRateChange rate : rates) {
+            if (rate == null) {
+                throw new InvalidRequestException();
+            }
+            if (!roomTypeIds.contains(rate.roomTypeId())) {
+                throw new InvalidRequestException();
+            }
+            if (rate.hourlyAmount() == null || rate.hourlyAmount().signum() <= 0) {
+                throw new InvalidRequestException();
+            }
+            if (!overtimeRoomTypes.add(rate.roomTypeId())) {
+                throw new InvalidRequestException();
+            }
+        }
+
+        // Require exactly one overtime rate for each room type.
+        if (!overtimeRoomTypes.equals(roomTypeIds)) {
+            throw new InvalidRequestException();
+        }
+    }
+
+    /** Validates a unique surcharge percentage for every ISO weekday.
+     *
+     * @param changes submitted weekday surcharges
+     */
+    private void validateSurcharges(List<PricingChanges.SurchargeChange> changes) {
+        Set<Integer> surchargeDays = new HashSet<>();
+        for (PricingChanges.SurchargeChange surcharge : changes) {
+            if (surcharge == null) {
+                throw new InvalidRequestException();
+            }
+            if (surcharge.isoDay() < 1 || surcharge.isoDay() > 7) {
+                throw new InvalidRequestException();
+            }
+            if (surcharge.percentage() == null || surcharge.percentage().signum() < 0
+                    || surcharge.percentage().compareTo(MAX_PERCENTAGE) > 0) {
+                throw new InvalidRequestException();
+            }
+            if (!surchargeDays.add(surcharge.isoDay())) {
+                throw new InvalidRequestException();
+            }
+        }
+
+        // Require a surcharge entry for all seven weekdays.
+        if (surchargeDays.size() != 7) {
+            throw new InvalidRequestException();
+        }
+    }
+
+    /** Restricts administrative configuration access to administrators.
+     *
+     * @param actor authenticated user to check
+     */
+    private void requireAdministrator(AuthenticatedUser actor) {
+        if (actor == null) {
+            throw new ForbiddenException();
+        }
+        if (actor.role() != Role.ADMINISTRATOR) {
+            throw new ForbiddenException();
+        }
+    }
+
+    /** Allows authorized roles to request pricing quotes.
+     *
+     * @param actor authenticated user to check
+     */
+    private void requirePricingReader(AuthenticatedUser actor) {
+        if (actor == null) {
+            throw new ForbiddenException();
+        }
+
+        Role role = actor.role();
+        boolean canReadPricing = role == Role.ADMINISTRATOR || role == Role.MANAGER || role == Role.RECEPTIONIST;
+        if (!canReadPricing) {
+            throw new ForbiddenException();
+        }
+    }
+}

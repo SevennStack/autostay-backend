@@ -6,12 +6,13 @@ The backend is a **modular monolith with a simplified Clean-inspired layered arc
 
 ```text
 HTTP controller -> use case -> domain repository/service interface
-                                      ^
-                                      | implements
-                             infrastructure implementation
+                     |                    ^                  ^
+                     | invokes             | implements       | implements
+                     v                    |                  |
+            application business service   |   infrastructure adapter/service
 ```
 
-Domain stays framework-independent. Application may use Spring's `@Service` and `@Transactional` for dependency injection and transaction boundaries. This is a pragmatic adaptation of Clean Architecture, not a fully framework-independent application layer.
+Domain stays framework-independent. Domain service interfaces contain contracts only. Application may use Spring's `@Service` and `@Transactional` for dependency injection and transaction boundaries. This is a pragmatic adaptation of Clean Architecture, not a fully framework-independent application layer.
 
 ## Module Structure
 
@@ -55,22 +56,24 @@ There are no `port/in`, `port/out`, or transaction decorator packages. Use cases
 
 ### Domain
 
-Contains business entities and behavior, enums, framework-free DTOs, exceptions, repository interfaces, and service interfaces.
+Contains business entities and their invariants, enums, framework-free DTOs, exceptions, repository interfaces, and service interfaces.
 
 - Entities may enforce invariants and state transitions; they are not just data containers.
 - Use regular classes for entities and services. Lombok may generate constructors, getters, and safe string representations. Reserve records for DTOs and input/output models.
 - Do not generate unrestricted setters for state governed by business rules. Exclude password and token hashes from generated `toString` output.
 - Repository interfaces describe storage operations without SQL, Spring Data, or HTTP types.
-- Service interfaces describe technical capabilities required by the use case, such as password hashing.
-- Concrete domain services may implement framework-free business calculations.
+- Service interfaces declare the operations and input/output types required by application services or use cases; they contain no implementation logic.
+- Do not implement calculation or validation services in `domain`; business behavior that belongs in a service is implemented in `application`.
 - Domain must not depend on application, infrastructure, Spring, JPA, or HTTP.
 - Configurable rates, percentages, and durations are supplied as data.
 
 ### Application
 
-Contains use cases and their input/output models.
+Contains use cases, their input/output models, and implementations of business-logic services.
 
 - Coordinates repository calls, business rules, and other module operations.
+- Implements pure business services, such as calculations and validations, behind contracts declared in `domain/service`.
+- Use cases depend on domain service interfaces rather than concrete business-service implementations.
 - Uses constructor injection and may be annotated with `@Service`.
 - Defines complete transactional operations with `@Transactional`.
 - Validates contextual permissions, such as the authenticated actor's branch scope.
@@ -79,7 +82,7 @@ Contains use cases and their input/output models.
 
 ### Infrastructure
 
-Contains implementations tied to Spring, PostgreSQL, HTTP, and other technologies.
+Contains implementations tied to Spring, PostgreSQL, HTTP, and other technologies, including implementations of domain service contracts that require external systems or technologies.
 
 - `db`: repository implementations and persistence mappings.
 - `config`: configuration and bean wiring.
@@ -93,14 +96,15 @@ Controllers validate request structure, call use cases, and translate results to
 
 | Component | Example | Location |
 |---|---|---|
-| Business calculation | `OvertimeCalculator` | Owning module's `domain/service` |
+| Business service contract | `StayPriceCalculator` | Owning module's `domain/service` |
+| Business calculation implementation | `StayPriceCalculator` implementation | Owning module's `application/service` |
 | Technical service contract | `PasswordHashService` | `domain/service` |
 | Use case | `AuthenticationUseCase` | `application/usecase` |
 | Technical implementation | `BcryptHashService` | `infrastructure/service` |
 | Repository contract | `UserRepository` | `domain/repository` |
 | Repository implementation | `DbUserRepository` | `infrastructure/db` |
 
-A `Service` suffix does not determine the layer; its responsibility does. No interface is required for every class.
+A service's responsibility determines where its contract and implementation belong: business-logic implementations go in `application`, while implementations that depend on external technologies go in `infrastructure`. Declare service contracts in `domain/service`; this does not require interfaces for use cases or ordinary classes that are not services.
 
 ## Module Ownership
 
@@ -178,7 +182,7 @@ For room assignment, the proposed strategy remains `READ COMMITTED`, a row lock,
 - Coordinate migration numbers and never rewrite an applied shared migration.
 - Let Flyway own schema changes and use Hibernate validation for JPA mappings.
 - Preserve records through explicit annulment where required.
-- Test domain calculations without Spring and database/concurrency behavior against PostgreSQL 18.7 with Testcontainers.
+- Test business-service calculations without starting Spring, and database/concurrency behavior against PostgreSQL 18.7 with Testcontainers.
 - Maintain traceability to RN-01 through RN-08 and the assignment's manual acceptance scenarios.
 
 ## Review Checklist
