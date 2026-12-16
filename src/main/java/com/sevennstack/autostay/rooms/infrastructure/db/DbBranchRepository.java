@@ -5,6 +5,9 @@ import com.sevennstack.autostay.rooms.domain.dto.BranchQuery;
 import com.sevennstack.autostay.rooms.domain.enums.BranchSort;
 import com.sevennstack.autostay.rooms.domain.repository.BranchRepository;
 import com.sevennstack.autostay.shared.domain.dto.PageResult;
+import com.sevennstack.autostay.shared.domain.exception.ConflictException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -14,7 +17,8 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class DbBranchRepository implements BranchRepository {
-    private static final RowMapper<Branch> MAPPER = (row, index) -> new Branch(row.getInt("id"), row.getString("name"));
+    private static final RowMapper<Branch> MAPPER = (row, index) -> new Branch(row.getInt("id"),
+            row.getString("name"), row.getString("address"), row.getString("phone"));
     private final JdbcTemplate jdbcTemplate;
 
     public DbBranchRepository(JdbcTemplate jdbcTemplate) {
@@ -23,7 +27,36 @@ public class DbBranchRepository implements BranchRepository {
 
     @Override
     public Optional<Branch> findById(int id) {
-        return jdbcTemplate.query("SELECT id, name FROM branch WHERE id = ?", MAPPER, id).stream().findFirst();
+        return jdbcTemplate.query("SELECT id, name, address, phone FROM branch WHERE id = ?", MAPPER, id).stream().findFirst();
+    }
+
+    @Override
+    public Branch create(String name, String address, String phone) {
+        try {
+            return jdbcTemplate.queryForObject("INSERT INTO branch (name, address, phone) VALUES (?, ?, ?) RETURNING id, name, address, phone",
+                    MAPPER, name, address, phone);
+        } catch (DuplicateKeyException exception) {
+            throw new ConflictException("branch_name_taken");
+        }
+    }
+
+    @Override
+    public Optional<Branch> update(int id, String name, String address, String phone) {
+        try {
+            return jdbcTemplate.query("UPDATE branch SET name = ?, address = ?, phone = ? WHERE id = ? RETURNING id, name, address, phone",
+                    MAPPER, name, address, phone, id).stream().findFirst();
+        } catch (DuplicateKeyException exception) {
+            throw new ConflictException("branch_name_taken");
+        }
+    }
+
+    @Override
+    public boolean delete(int id) {
+        try {
+            return jdbcTemplate.update("DELETE FROM branch WHERE id = ?", id) > 0;
+        } catch (DataIntegrityViolationException exception) {
+            throw new ConflictException("branch_in_use");
+        }
     }
 
     @Override
@@ -46,7 +79,7 @@ public class DbBranchRepository implements BranchRepository {
                 + (query.sort() == BranchSort.ID ? "" : ", id " + direction);
         parameters.add(query.size());
         parameters.add(query.offset());
-        List<Branch> content = jdbcTemplate.query("SELECT id, name FROM branch" + where + order + " LIMIT ? OFFSET ?",
+        List<Branch> content = jdbcTemplate.query("SELECT id, name, address, phone FROM branch" + where + order + " LIMIT ? OFFSET ?",
                 MAPPER, parameters.toArray());
         return new PageResult<>(content, query.page(), query.size(), total);
     }

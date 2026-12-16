@@ -8,6 +8,7 @@ import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import com.sevennstack.autostay.shared.domain.enums.Role;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
+import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,5 +45,50 @@ public class BranchesUseCase {
     private void requireReader(AuthenticatedUser actor) {
         if (actor == null || (actor.role() != Role.ADMINISTRATOR && actor.role() != Role.MANAGER
                 && actor.role() != Role.RECEPTIONIST)) throw new ForbiddenException();
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResult<Branch> findAll(AuthenticatedUser actor, BranchQuery query) {
+        requireAdministrator(actor);
+        return branchRepository.search(query);
+    }
+
+    @Transactional(readOnly = true)
+    public Branch findById(AuthenticatedUser actor, int id) {
+        requireAdministrator(actor);
+        return branchRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("branch_not_found"));
+    }
+
+    @Transactional
+    public Branch create(AuthenticatedUser actor, String name, String address, String phone) {
+        requireAdministrator(actor);
+        validate(name, address, phone);
+        return branchRepository.create(name.strip(), address.strip(), phone.strip());
+    }
+
+    @Transactional
+    public Branch update(AuthenticatedUser actor, int id, String name, String address, String phone) {
+        requireAdministrator(actor);
+        validate(name, address, phone);
+        return branchRepository.update(id, name.strip(), address.strip(), phone.strip())
+                .orElseThrow(() -> new ResourceNotFoundException("branch_not_found"));
+    }
+
+    @Transactional
+    public void delete(AuthenticatedUser actor, int id) {
+        requireAdministrator(actor);
+        if (!branchRepository.delete(id)) throw new ResourceNotFoundException("branch_not_found");
+    }
+
+    private void requireAdministrator(AuthenticatedUser actor) {
+        if (actor == null || actor.role() != Role.ADMINISTRATOR) throw new ForbiddenException();
+    }
+
+    private void validate(String name, String address, String phone) {
+        if (name == null || name.isBlank() || name.length() > 100
+                || address == null || address.isBlank() || address.length() > 200
+                || phone == null || phone.isBlank() || phone.length() > 20) {
+            throw new InvalidRequestException();
+        }
     }
 }

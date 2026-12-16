@@ -1,7 +1,7 @@
 package com.sevennstack.autostay.rooms.infrastructure.http.controller;
 
 import com.sevennstack.autostay.rooms.application.usecase.BranchesUseCase;
-import com.sevennstack.autostay.rooms.domain.dto.Branch;
+import com.sevennstack.autostay.rooms.infrastructure.http.dto.BranchSummaryResponse;
 import com.sevennstack.autostay.rooms.infrastructure.http.dto.BranchListRequest;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
@@ -37,8 +37,8 @@ public class BranchesController {
     @ApiResponse(responseCode = "400", description = "invalid_request", content = @Content(schema = @Schema(implementation = ApiError.class)))
     @ApiResponse(responseCode = "401", description = "unauthorized", content = @Content(schema = @Schema(implementation = ApiError.class)))
     @ApiResponse(responseCode = "403", description = "forbidden", content = @Content(schema = @Schema(implementation = ApiError.class)))
-    public PageResponse<Branch> list(@Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
+    public PageResponse<BranchSummaryResponse> list(@Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
             @Valid @ModelAttribute @ParameterObject BranchListRequest request) {
-        return PageResponse.from(branchesUseCase.list(actor, request.toQuery()));
+        return PageResponse.from(branchesUseCase.list(actor, request.toQuery()).map(BranchSummaryResponse::from));
     }
 }
