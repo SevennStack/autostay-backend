@@ -30,23 +30,14 @@ public record RatesResponse(
      */
     public static RatesResponse from(PricingAdminConfiguration configuration) {
         List<StayShiftResponse> shifts = new ArrayList<>();
-        // Expose shift identity and names without returning internal duration fields.
+        // Expose the database schedule so clients do not hardcode shift hours.
         for (var shift : configuration.stayShifts()) {
-            shifts.add(new StayShiftResponse(shift.id(), shift.code(), shift.name()));
+            shifts.add(StayShiftResponse.from(shift));
         }
 
         List<PricingRate> rates = configuration.rates();
         List<PricingOvertimeRate> overtimeRates = configuration.overtime();
         List<PricingSurchargeDay> surchargeDays = configuration.surchargeDays();
         return new RatesResponse(configuration.roomTypes(), List.copyOf(shifts), rates, overtimeRates, surchargeDays);
-    }
-
-    /** Contains the public display fields for one stay shift.
-     *
-     * @param id shift identifier
-     * @param code unique shift code
-     * @param name display name
-     */
-    public record StayShiftResponse(int id, String code, String name) {
     }
 }

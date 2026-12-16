@@ -3,6 +3,7 @@ package com.sevennstack.autostay.pricing.infrastructure.http.dto;
 import com.sevennstack.autostay.pricing.domain.dto.PricingChanges;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -13,9 +14,9 @@ import java.util.List;
  * @param surchargeDays surcharge percentages by weekday
  */
 public record AdminRatesUpdateRequest(
-        @NotEmpty List<@Valid RateUpdateRequest> rates,
-        @NotEmpty List<@Valid OvertimeRateUpdateRequest> overtime,
-        @NotEmpty List<@Valid SurchargeDayUpdateRequest> surchargeDays
+        @NotEmpty List<@NotNull @Valid RateUpdateRequest> rates,
+        @NotEmpty List<@NotNull @Valid OvertimeRateUpdateRequest> overtime,
+        @NotEmpty List<@NotNull @Valid SurchargeDayUpdateRequest> surchargeDays
 ) {
     /** Converts validated HTTP values to the domain update model.
      *
