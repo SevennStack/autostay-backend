@@ -7,16 +7,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+/** Verifies seeded data and migrated demo identity details. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -46,6 +49,28 @@ class DemoDataIntegrationTests {
     void roleCatalogUsesTheNamesFromTheRequirements() {
         assertThat(jdbc.queryForList("SELECT name FROM role ORDER BY id", String.class))
                 .containsExactly("Administrador", "Gerente", "Recepcionista", "Camarera", "Cocina");
+    }
+
+    /** Verifies the global monthly visit discount settings and their unique key. */
+    @Test
+    void migrationSeedsTheGlobalMonthlyVisitDiscountSettings() {
+        // Read the default threshold and percentage inserted by the migration.
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_configuration", Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT configuration_value FROM system_configuration
+                WHERE configuration_key = ?
+                """, String.class, "monthly_visit_discount_min_visits")).isEqualTo("5");
+        assertThat(jdbc.queryForObject("""
+                SELECT configuration_value FROM system_configuration
+                WHERE configuration_key = ?
+                """, String.class, "monthly_visit_discount_percentage")).isEqualTo("10");
+
+        // Ensure the schema rejects a duplicate configuration key.
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO system_configuration (configuration_key, configuration_value)
+                VALUES (?, ?)
+                """, "monthly_visit_discount_min_visits", "8"))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
