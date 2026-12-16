@@ -180,6 +180,8 @@ En Swagger UI, ejecutar `/api/auth/login`, copiar el `token` de la respuesta y p
 
 La documentación está deshabilitada por defecto y se habilita para desarrollo local. Las rutas de la API conservan sus verificaciones de autenticación y roles.
 
+Contrato de gestión de tarifas y ejemplos para frontend: [Tarifas — HU-01-03](docs/rates-api-frontend.md).
+
 ## Compilación y pruebas
 
 Para ejecutar estos comandos en el equipo se requiere JDK 25. Las pruebas de integración también requieren Docker en ejecución:

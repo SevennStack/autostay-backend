@@ -73,7 +73,8 @@ public class DbPricingRepository implements PricingRepository {
         PricingOvertimeRate configuredOvertime = overtime.get();
         PricingSurchargeDay configuredSurcharge = surcharge.get();
         return Optional.of(new StayPricingConfiguration(configuredShift.duration(), configuredRate.amount(),
-                configuredOvertime.hourlyAmount(), configuredSurcharge.percentage()));
+                configuredOvertime.hourlyAmount(), configuredSurcharge.percentage(),
+                configuredShift.startTime(), configuredShift.endTime()));
     }
 
     /** Returns all configured shifts ordered by identifier. */
@@ -133,6 +134,9 @@ public class DbPricingRepository implements PricingRepository {
      */
     @Override
     public void save(PricingChanges changes, LocalDate effectiveFrom) {
+        // Serialize catalog writes, including first inserts and same-day replacements.
+        // The use case holds these locks until all categories are committed together.
+        jdbcTemplate.queryForList("SELECT id FROM stay_shift ORDER BY id FOR UPDATE", Integer.class);
         // Save each category using its own versioning rules.
         for (PricingChanges.RateChange rate : changes.rates()) {
             saveRate(rate, effectiveFrom);
@@ -356,7 +360,8 @@ public class DbPricingRepository implements PricingRepository {
         String code = row.getString("code");
         String name = row.getString("name");
         Duration duration = shiftDuration(row);
-        return new PricingStayShift(id, code, name, duration);
+        return new PricingStayShift(id, code, name, duration,
+                row.getObject("start_time", LocalTime.class), row.getObject("end_time", LocalTime.class));
     }
 
     /** Maps a database row to a base rate.
