@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "AutoStay Authentication",
-    "description": "Initial authentication flow. Set local collection variables before running requests in order.",
+    "name": "AutoStay API",
+    "description": "Authentication, HU-01-02 room management and inventory. Set local variables, log in as administrator, then run the desired business folder before logging out. Inventory requires an existing productId. Room deletion is logical.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -14,7 +14,15 @@
     { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
     { "key": "username", "value": "admin", "type": "string" },
     { "key": "password", "value": "admin1234", "type": "string" },
-    { "key": "accessToken", "value": "", "type": "string" }
+    { "key": "accessToken", "value": "", "type": "string" },
+    { "key": "branchId", "value": "1", "type": "string" },
+    { "key": "productId", "value": "", "type": "string" },
+    { "key": "roomTypeId", "value": "", "type": "string" },
+    { "key": "roomId", "value": "", "type": "string" },
+    { "key": "roomNumber", "value": "QA101", "type": "string" },
+    { "key": "garageNumber", "value": "QG101", "type": "string" },
+    { "key": "page", "value": "0", "type": "string" },
+    { "key": "size", "value": "20", "type": "string" }
   ],
   "item": [
     {
@@ -76,6 +84,130 @@
           ]
         }
       }]
+    },
+    {
+      "name": "Rooms - HU-01-02",
+      "item": [
+        {
+          "name": "01 - Accessible branches",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/branches?page={{page}}&size={{size}}&sort=name&direction=ASC" }
+        },
+        {
+          "name": "02 - Room type catalog",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/room-types" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "if (pm.response.code === 200 && pm.response.json().length) pm.collectionVariables.set('roomTypeId', pm.response.json()[0].id);"
+          ] } }]
+        },
+        {
+          "name": "03 - Register room",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/rooms",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"branchId\": {{branchId}},\n  \"roomTypeId\": {{roomTypeId}},\n  \"number\": \"{{roomNumber}}\",\n  \"garageNumber\": \"{{garageNumber}}\"\n}", "options": { "raw": { "language": "json" } } }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "if (pm.response.code === 201) pm.collectionVariables.set('roomId', pm.response.json().id); else pm.collectionVariables.unset('roomId');"
+          ] } }]
+        },
+        {
+          "name": "04 - Consult room and associations",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}" }
+        },
+        {
+          "name": "05 - List branch rooms including inactive",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/rooms?branchId={{branchId}}&page={{page}}&size={{size}}&sort=number&direction=ASC" }
+        },
+        {
+          "name": "06 - Update room",
+          "request": {
+            "method": "PUT", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"roomTypeId\": {{roomTypeId}},\n  \"number\": \"{{roomNumber}}\",\n  \"garageNumber\": \"{{garageNumber}}\"\n}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "07 - Start maintenance",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}/maintenance",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"note\":\"Revisión de jacuzzi\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "08 - Consult operational board",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/rooms?branchId={{branchId}}&page={{page}}&size={{size}}&sort=number&direction=ASC" }
+        },
+        {
+          "name": "09 - End maintenance",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}/maintenance" }
+        },
+        {
+          "name": "10 - Logical deletion",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}" }
+        },
+        {
+          "name": "11 - Reactivate (optional)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}/active",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"active\":true}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "12 - Filter available active rooms by type and code",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/rooms?branchId={{branchId}}&roomTypeId={{roomTypeId}}&status=AVAILABLE&active=true&q={{roomNumber}}&page={{page}}&size={{size}}&sort=statusSince&direction=DESC" }
+        }
+      ]
+    },
+    {
+      "name": "Inventory - Module 8",
+      "item": [
+        {
+          "name": "01 - Initialize stock balance (once per branch/product)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"minimumStock\":5}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "02 - Receive 12 units (each execution adds units)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}/entries",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"quantity\":12,\"note\":\"Supplier delivery\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "03 - Consult stock balance",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}" }
+        },
+        {
+          "name": "04 - List branch stock",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory?branchId={{branchId}}&page={{page}}&size={{size}}&sort=productName&direction=ASC" }
+        },
+        {
+          "name": "05 - Change minimum to 15 (creates low-stock alert after 12-unit entry)",
+          "request": {
+            "method": "PUT", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}/minimum",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"minimumStock\":15}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "06 - List low-stock products",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory?branchId={{branchId}}&lowStock=true&page={{page}}&size={{size}}&sort=stock&direction=ASC" }
+        },
+        {
+          "name": "07 - List unresolved alerts",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/alerts?branchId={{branchId}}&resolved=false&page={{page}}&size={{size}}&sort=createdAt&direction=DESC" }
+        },
+        {
+          "name": "08 - Consult movement history",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/movements?branchId={{branchId}}&productId={{productId}}&page={{page}}&size={{size}}&sort=movedAt&direction=DESC" }
+        }
+      ]
     },
     {
       "name": "04 - Logout",

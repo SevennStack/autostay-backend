@@ -22,6 +22,12 @@ Open the collection's **Variables** tab and set local values:
 | `username` | `admin` |
 | `password` | `admin1234` |
 | `accessToken` | Leave empty; successful login fills it |
+| `branchId` | Existing branch ID (demo: `1`) |
+| `productId` | Existing active product ID for inventory; fill locally before running the inventory folder |
+| `roomTypeId` | Filled by the room-type catalog request |
+| `roomId` | Filled by the create-room request |
+| `roomNumber` / `garageNumber` | Unused identifiers within the selected branch, up to 10 characters |
+| `page` / `size` | Zero-based page (default `0`) and size (default `20`, maximum `100`) |
 
 The collection includes the fictional demo credentials. Keep any other credentials and issued tokens in local variable values. The login request uses **No Auth**; protected requests inherit the collection's Bearer authentication.
 
@@ -83,9 +89,25 @@ Then send **05 - Reuse Revoked Token**. It repeats the current-user request with
 | Make five consecutive wrong-password attempts | Account locked for 10 minutes; correct password also returns `401` during the lock |
 | Wait 30 minutes without calling `/api/auth/activity` | Token expires and protected requests return `401` |
 
-The test collection contains only the normal login/activity/logout flow; it does not deliberately lock the account. Wrong-password attempts are counted, so avoid repeated accidental requests with an outdated password.
+The collection includes authentication, room management and inventory; it does not deliberately lock the account. Wrong-password attempts are counted, so avoid repeated accidental requests with an outdated password.
 
-Administrator business endpoints are not implemented yet. `/api/admin/**` has a role boundary, but the test-only security probe used by automated tests does not exist in normal application runs.
+## Rooms — HU-01-02
+
+After login, run the **Rooms - HU-01-02** folder **before logout**. The catalog request saves a real `roomTypeId`; creation saves `roomId` for the following requests. Set `branchId` to an existing branch. Creation must return 201; if it fails, the old `roomId` is cleared so later requests do not modify a previous room accidentally.
+
+The folder includes consultation, update, maintenance, board, logical deletion and optional reactivation. A room number and garage remain reserved even after logical deletion; use new identifiers for another run or reactivate/update the existing room.
+
+Room and branch lists return a paginated object: read `content` for rows and `totalElements` / `totalPages` for navigation. List requests include page, size and sort. Branches also accept `q` for name search. Only the small room-type selector catalog remains an array. Request 12 demonstrates combined type/status/active/code filtering. See the [frontend API handoff](rooms-api-frontend.md) for accepted queries and request/response JSON.
+
+To verify authorization, log in with locally prepared manager/receptionist credentials: board reads should succeed within the actor's branch permissions and every `/api/admin/rooms/**` operation must return 403. Reception querying another branch also returns 403. See [Rooms](rooms.md) for rules, errors and the QA handoff.
+
+## Inventory — Module 8
+
+Run **Inventory - Module 8** after administrator login and before logout. Set `branchId` and `productId` to existing records. Product catalog management belongs to the orders module, so this folder does not create a product. Initialization is performed once per branch/product; repeating it returns `409 inventory_already_exists` without replacing stock.
+
+Each successful entry request adds units again. The example enters 12 units and then sets the minimum to 15, demonstrating a low-stock alert on a newly initialized balance. Existing balances may yield different results. Use the stock, movement and unresolved-alert queries to inspect the outcome. Replenishment to at least the minimum resolves alerts automatically while retaining history. See [Inventory](inventory.md) for the complete API, concurrency and order integration contract.
+
+The remaining rooms/user handoffs in `docs` are included for the documentation teammate. [Backend module assessment](backend-module-assessment.md) records why inventory was selected and what remains for the other assigned modules.
 
 ## Troubleshooting
 
