@@ -174,7 +174,11 @@ El tablero devuelve **el mismo objeto de paginación**, pero sus elementos tiene
 }
 ```
 
-Estancia, reserva y camarera quedan pendientes de integrar sus módulos. `totalElements` es el total del filtro actual: no usarlo como conteo global de todos los estados. Para recorrer resultados, solicitar páginas hasta `last=true`; evitar cargar todo para luego filtrar en el navegador.
+El ejemplo corresponde a una habitación libre sin relaciones operativas. Ahora `stay` contiene la estancia activa con `scheduledEndAt`, `remainingSeconds`, `overdueSeconds` y `alert`; `reservation` incluye la reserva pendiente, y `housekeeper`/`cleaning` incluyen la asignación de limpieza abierta, cuando existan. La página también devuelve `branchId`, `serverTime` y `shiftAlertMinutes`. No se devuelven placas ni códigos de clientes.
+
+Recepción y gerencia pueden suscribirse a `GET /api/rooms/events?branchId=1`, autenticado con Bearer. En `board-ready` y `board-changed`, volver a consultar la página con sus filtros; el canal no sustituye al listado ni envía un mensaje por segundo para cada contador. Usar streaming `fetch` o un cliente SSE que permita cabeceras, porque `EventSource` nativo no permite añadir Authorization. El contrato completo, reconexión, tipos de datos y permisos están en [Real-Time Room Board](realtime-room-board.md). El acceso del administrador al listado se conserva; el canal SSE corresponde a recepción y gerencia.
+
+`totalElements` es el total del filtro actual: no usarlo como conteo global de todos los estados. Para recorrer resultados, solicitar páginas hasta `last=true`; evitar cargar todo para luego filtrar en el navegador.
 
 ## 3. Consulta y escritura (solo Administrador)
 

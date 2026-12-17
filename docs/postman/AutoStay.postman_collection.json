@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "AutoStay API",
-    "description": "Authentication, HU-01-02 room management and inventory. Set local variables, log in as administrator, then run the desired business folder before logging out. Inventory requires an existing productId. Room deletion is logical.",
+    "description": "Authentication, HU-01-02 room management, inventory and the real-time room board. Administrator is required for inventory/room writes; reception or management is required for the SSE folder. Run SSE manually, not in a sequential collection runner. Inventory requires an existing productId. Room deletion is logical.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -206,6 +206,22 @@
         {
           "name": "08 - Consult movement history",
           "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/movements?branchId={{branchId}}&productId={{productId}}&page={{page}}&size={{size}}&sort=movedAt&direction=DESC" }
+        }
+      ]
+    },
+    {
+      "name": "Room board - SSE (reception or management)",
+      "item": [
+        {
+          "name": "01 - Open event stream manually (stays open)",
+          "request": {
+            "method": "GET", "url": "{{baseUrl}}/api/rooms/events?branchId={{branchId}}",
+            "header": [{ "key": "Accept", "value": "text/event-stream" }]
+          }
+        },
+        {
+          "name": "02 - Fetch board on ready or change",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/rooms?branchId={{branchId}}&page={{page}}&size={{size}}&sort=number&direction=ASC" }
         }
       ]
     },

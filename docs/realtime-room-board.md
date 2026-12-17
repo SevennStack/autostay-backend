@@ -178,3 +178,11 @@ Local verification uses disposable PostgreSQL 18.7, not the development database
 The checks cover typed stays/reservations/cleaning, configured alert boundaries, countdown privacy, list pagination/scope, branch-isolated SSE, changes after check-in, heartbeat behavior, time-only transitions, threshold changes, room removal, no exposure of uncommitted/rolled-back updates, logout/expiry/permission termination, no idle-time extension, reconnect resynchronization, stream limits and OpenAPI. A real HTTP/Tomcat connection verifies automatic scheduler delivery, heartbeat framing, stream timeout/EOF and reconnect. Test sources remain local and are excluded from feature commits as requested.
 
 Initial feature verification on December 17, 2026: **16 integration checks and 1 real HTTP transport check passed**, with no failures or errors. The existing billing cleanup failures reproduced on the baseline remain a separate test-suite issue; they are not resolved by the board implementation.
+
+After merging inventory and the board into `develop`, the selected regression run passed **120 checks, 0 failures, 0 errors**:
+
+```bash
+./mvnw -q -Dtest=RoomBoardIntegrationTests,RoomBoardTransportTests,InventoryIntegrationTests,AuthenticationIntegrationTests,SwaggerIntegrationTests,PricingIntegrationTests,BranchesIntegrationTests,UserManagementIntegrationTests test
+```
+
+This verifies the integrated changes and the shared authentication/error handling without claiming that the preexisting full-suite cleanup issues have been fixed.

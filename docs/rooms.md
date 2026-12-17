@@ -59,7 +59,7 @@ Errors use `{ "code": "..." }`:
 - Only an **active AVAILABLE** room can start maintenance or accept direct assignment. Ending maintenance requires an active MAINTENANCE room.
 - Mutations lock the room row with `SELECT ... FOR UPDATE`. State, timestamp and status-history actor are persisted in one transaction.
 - `RoomsUseCase.assignDirectly(actor, roomId)` is the internal contract for stays. The actor must be a receptionist in the room's branch. The calling check-in use case must run in the **same transaction**, so failure to create a stay rolls back assignment and history. Do not expose a generic HTTP status setter. Reservations and housekeeping must use their own coordinated workflows and follow the same row-lock protocol.
-- Board `stay`, `reservation` and `housekeeper` are currently null; those modules still need integration. No guest or license-plate data is returned by this task.
+- The integrated board now includes typed active-stay countdown/alert data, the pending reservation and the open cleaning assignment when they exist. Missing relationships remain null. Page metadata adds `branchId`, `serverTime` and configured `shiftAlertMinutes`. Reception and management can subscribe to `/api/rooms/events`; see [Real-Time Room Board](realtime-room-board.md). No guest identifiers or license plates are returned.
 - The rates tab belongs to a separate API contract; rate editing is not part of HU-01-02.
 
 ## Database agreement

@@ -109,6 +109,12 @@ Each successful entry request adds units again. The example enters 12 units and 
 
 The remaining rooms/user handoffs in `docs` are included for the documentation teammate. [Backend module assessment](backend-module-assessment.md) records why inventory was selected and what remains for the other assigned modules.
 
+## Real-time room board
+
+The **Room board - SSE (reception or management)** folder requires logging in as a receptionist or manager, not the administrator used for inventory/room writes. The existing login request fills `accessToken` for that account. Select an authorized `branchId`; reception is restricted to its assigned branch. Do not run the SSE request through a sequential collection runner: it remains open until timeout, disconnection or session termination. Open it manually, observe `board-ready`, and fetch the snapshot in a second request. Perform an authorized change from another client to observe `board-changed`.
+
+The snapshot preserves pagination and adds operational relationships, server time and the warning threshold. See [Real-Time Room Board](realtime-room-board.md) for event payloads, refresh/reconnect rules, timeout settings and a `curl -N` example. An administrator receives `403` on the stream by design, while retaining its existing snapshot access.
+
 ## Troubleshooting
 
 - **Connection refused:** confirm that the backend started on port 8080.

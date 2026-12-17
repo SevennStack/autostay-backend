@@ -28,3 +28,9 @@ The selection is not based on real-time delivery being impossible. The board can
 3. **Reservations:** coordinate billing for the deposit and retention, stays for reserved arrival, and scheduled no-show processing with row locks shared by competing room assignments.
 
 This ordering is a dependency-based proposal, not a change to the mandatory scope. All four assigned modules remain required by the project statement.
+
+## Subsequent integration status
+
+The comparison above preserves the original baseline assessment. Inventory was implemented on `feature/inventory-management`; the operational snapshot and SSE channel were subsequently implemented on `feature/live-room-board`. Both branches were merged into `develop` without Git conflicts. The board uses committed-state polling every two seconds per subscribed branch, not write-side application events, so existing and future module writes are detected without adding event publication to each transaction. See [Real-Time Room Board](realtime-room-board.md) for the final contract.
+
+The merged backend passed a selected regression run of **120 checks, zero failures and zero errors** across board integration/HTTP transport, inventory, authentication, user management, branches, pricing and Swagger. The previously documented baseline billing-cleanup and local room-fixture issues are separate from that selected run. All new/local test sources were kept outside the commits.
