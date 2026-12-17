@@ -2,8 +2,10 @@ package com.sevennstack.autostay.billing.infrastructure.http.controller;
 
 import com.sevennstack.autostay.billing.application.usecase.CashRegisterUseCase;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
+import com.sevennstack.autostay.billing.domain.dto.CashRegisterSummary;
 import com.sevennstack.autostay.billing.infrastructure.http.dto.CashRegisterListRequest;
 import com.sevennstack.autostay.billing.infrastructure.http.dto.CashRegisterResponse;
+import com.sevennstack.autostay.billing.infrastructure.http.dto.CashRegisterSummaryResponse;
 import com.sevennstack.autostay.billing.infrastructure.http.dto.CloseCashRegisterRequest;
 import com.sevennstack.autostay.billing.infrastructure.http.dto.OpenCashRegisterRequest;
 import com.sevennstack.autostay.billing.infrastructure.http.dto.ReopenCashRegisterRequest;
@@ -129,6 +131,24 @@ public class CashRegisterController {
             @PathVariable @Positive int id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(CashRegisterResponse.from(cashRegisterUseCase.get(actor, id)));
+    }
+
+    /** Previews the expected cash for an open register before reconciliation.
+     *
+     * @param actor authenticated register owner or branch manager
+     * @param id register identifier
+     * @return server-calculated cash summary
+     */
+    @GetMapping("/{id}/summary")
+    @Operation(operationId = "previewCashRegisterClose", summary = "Preview expected cash before closing",
+            description = "Returns the opening float and non-voided cash payments. The close operation recalculates the total before saving the reconciliation.")
+    @ApiResponse(responseCode = "200", description = "Cash-register summary", useReturnTypeSchema = true)
+    public ResponseEntity<CashRegisterSummaryResponse> previewClose(
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable @Positive int id) {
+        CashRegisterSummary result = cashRegisterUseCase.previewClose(actor, id);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(CashRegisterSummaryResponse.from(result));
     }
 
     /** Closes a register and stores its cash reconciliation.

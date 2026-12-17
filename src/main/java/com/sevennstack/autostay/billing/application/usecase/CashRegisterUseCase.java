@@ -2,6 +2,8 @@ package com.sevennstack.autostay.billing.application.usecase;
 
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterQuery;
+import com.sevennstack.autostay.billing.domain.dto.CashRegisterSummary;
+import com.sevennstack.autostay.billing.domain.dto.StaffShiftDetails;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterStatus;
 import com.sevennstack.autostay.billing.domain.repository.CashRegisterRepository;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
@@ -96,10 +98,21 @@ public class CashRegisterUseCase {
         if (query == null) {
             throw new InvalidRequestException();
         }
-        Integer userFilter = actor.role() == Role.RECEPTIONIST ? actor.userId() : query.userId();
+        Integer userFilter = actor.role() == Role.RECEPTIONIST
+                ? Integer.valueOf(actor.userId()) : query.userId();
         CashRegisterQuery scopedQuery = new CashRegisterQuery(userFilter, query.status(), query.page(),
                 query.size(), query.sort(), query.direction());
         return cashRegisterRepository.findByBranch(actor.branchId(), scopedQuery);
+    }
+
+    /** Lists configured staff shifts for branch cash-register operations.
+     *
+     * @param actor authenticated receptionist or manager
+     * @return configured shifts ordered by their start time
+     */
+    public List<StaffShiftDetails> listStaffShifts(AuthenticatedUser actor) {
+        requireBranchReader(actor);
+        return cashRegisterRepository.findStaffShifts();
     }
 
     /** Returns one register to its receptionist or a manager assigned to the same branch.
@@ -112,6 +125,26 @@ public class CashRegisterUseCase {
         CashRegisterDetails register = find(id);
         requireRegisterAccess(actor, register, true);
         return register;
+    }
+
+    /** Previews the expected cash for an open register without closing it.
+     *
+     * @param actor receptionist who owns the register or branch manager
+     * @param id register identifier
+     * @return opening float, cash payments, and expected total
+     */
+    public CashRegisterSummary previewClose(AuthenticatedUser actor, int id) {
+        CashRegisterDetails register = find(id);
+        requireRegisterAccess(actor, register, true);
+        if (register.status() != CashRegisterStatus.OPEN) {
+            throw new ConflictException("cash_register_not_open");
+        }
+
+        // The closing operation recalculates this total under a row lock before persisting it.
+        BigDecimal expectedCash = cashRegisterRepository.calculateExpectedCash(id);
+        BigDecimal cashPayments = expectedCash.subtract(register.openingAmount());
+        return new CashRegisterSummary(register.id(), register.openedAt(), register.openingAmount(),
+                cashPayments, expectedCash);
     }
 
     /** Closes an open register and stores the expected-versus-declared cash reconciliation.
