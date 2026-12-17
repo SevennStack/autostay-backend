@@ -2,6 +2,7 @@ package com.sevennstack.autostay.billing.infrastructure.db;
 
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterQuery;
+import com.sevennstack.autostay.billing.domain.dto.StaffShiftDetails;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterSort;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterStatus;
 import com.sevennstack.autostay.billing.domain.repository.CashRegisterRepository;
@@ -96,6 +97,16 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
         List<CashRegisterDetails> content = jdbcTemplate.query(SELECT_COLUMNS + where + order
                         + " LIMIT ? OFFSET ?", CASH_REGISTER_MAPPER, parameters.toArray());
         return new PageResult<>(content, query.page(), query.size(), total);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public List<StaffShiftDetails> findStaffShifts() {
+        return jdbcTemplate.query("""
+                SELECT id, name, start_time, end_time
+                FROM staff_shift
+                ORDER BY start_time, id
+                """, STAFF_SHIFT_MAPPER);
     }
 
     /** {@inheritDoc} */
@@ -226,6 +237,15 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
                     row.getBigDecimal("declared_cash"),
                     row.getBigDecimal("difference"),
                     row.getString("closing_comment"));
+        }
+    };
+
+    private static final RowMapper<StaffShiftDetails> STAFF_SHIFT_MAPPER = new RowMapper<>() {
+        /** {@inheritDoc} */
+        @Override
+        public StaffShiftDetails mapRow(ResultSet row, int rowNumber) throws SQLException {
+            return new StaffShiftDetails(row.getInt("id"), row.getString("name"),
+                    row.getObject("start_time", LocalTime.class), row.getObject("end_time", LocalTime.class));
         }
     };
 

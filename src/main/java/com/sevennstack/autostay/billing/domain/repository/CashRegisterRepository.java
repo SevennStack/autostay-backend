@@ -2,10 +2,12 @@ package com.sevennstack.autostay.billing.domain.repository;
 
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterQuery;
+import com.sevennstack.autostay.billing.domain.dto.StaffShiftDetails;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterStatus;
 import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /** Defines persistence operations for cash-register shifts and reopenings. */
@@ -25,6 +27,12 @@ public interface CashRegisterRepository {
      * @return matching page of registers
      */
     PageResult<CashRegisterDetails> findByBranch(int branchId, CashRegisterQuery query);
+
+    /** Lists the configured staff shifts that can be used to open a register.
+     *
+     * @return configured staff shifts
+     */
+    List<StaffShiftDetails> findStaffShifts();
 
     /** Finds a register by identifier.
      *
