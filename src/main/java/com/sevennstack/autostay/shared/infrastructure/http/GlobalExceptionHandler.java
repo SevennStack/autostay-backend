@@ -8,6 +8,7 @@ import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundExceptio
 import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -27,19 +28,20 @@ public class GlobalExceptionHandler {
             case ConflictException ignored -> 409;
             default -> 500;
         };
-        return ResponseEntity.status(status).body(new ApiError(exception.getCode()));
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(new ApiError(exception.getCode()));
     }
 
     @ExceptionHandler(AuthenticationFailedException.class)
     public ResponseEntity<ApiError> invalidCredentials() {
         return ResponseEntity.status(401).header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError("invalid_credentials"));
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
             HandlerMethodValidationException.class, MethodArgumentTypeMismatchException.class})
     public ResponseEntity<ApiError> invalidRequest() {
-        return ResponseEntity.badRequest().body(new ApiError("invalid_request"));
+        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(new ApiError("invalid_request"));
     }
 
 }
