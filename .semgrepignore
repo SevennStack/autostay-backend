@@ -19,4 +19,4 @@ docs/qa/evidence/
 db/script.sql
 
 # Salida temporal del workflow de CI
-.semgrep-out/
+semgrep-out/
