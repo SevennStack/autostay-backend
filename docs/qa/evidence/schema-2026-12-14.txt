@@ -1,0 +1,79 @@
+== C2  Hash de contrasena: algoritmo y costo (solo el prefijo, nunca el hash completo)
+ prefijo_bcrypt | cuentas 
+----------------+---------
+ $2a$12$        |       2
+(1 row)
+
+== C2  Estado de credenciales: tokens guardados como digest (64 hex), nunca en claro
+ tokens | todos_son_sha256_hex 
+--------+----------------------
+      2 | t
+(1 row)
+
+== C4  Columnas de placa (texto plano en BD; el enmascarado debe hacerlo el servidor)
+ table_name |  column_name  |     data_type     
+------------+---------------+-------------------
+ customer   | license_plate | character varying
+(1 row)
+
+== C4  Columnas que podrian guardar fotos o documentos de identidad (esperado: ninguna)
+ table_name | column_name | data_type 
+------------+-------------+-----------
+(0 rows)
+
+== C5  Tablas con movimiento de dinero
+       table_name        
+-------------------------
+ cash_register_reopening
+ cash_register_shift
+ charge
+ overtime_rate
+ payment
+ rate
+ reservation
+ stay
+(8 rows)
+
+== C5  Columnas de actor / momento / motivo por tabla monetaria (quien, cuando, por que)
+       table_name        |                                          columnas_de_rastro                                           
+-------------------------+-------------------------------------------------------------------------------------------------------
+ cash_register_reopening | manager_id, reopened_at, reason
+ cash_register_shift     | user_id, opened_at, status, closed_at, closed_by
+ charge                  | user_id, charged_at, status, void_reason
+ payment                 | user_id, paid_at, voided
+ reservation             | user_id, created_at, expected_arrival_at, status, closed_at, void_reason
+ stay                    | check_in_user_id, check_in_at, scheduled_end_at, check_out_user_id, check_out_at, status, void_reason
+(6 rows)
+
+== C5  Anulaciones: columnas que registran actor y momento de la anulacion (esperado: voided_by + voided_at)
+ table_name  | tiene_actor_de_anulacion | tiene_momento_de_anulacion | tiene_motivo 
+-------------+--------------------------+----------------------------+--------------
+ charge      | f                        | f                          | t
+ payment     | f                        | f                          | f
+ reservation | f                        | f                          | t
+ stay        | f                        | f                          | t
+(4 rows)
+
+== C5  Tablas de auditoria o historial
+      table_name       
+-----------------------
+ flyway_schema_history
+ room_status_history
+(2 rows)
+
+== C5  Triggers/reglas que vuelvan append-only el rastro (conteo)
+ triggers | reglas 
+----------+--------
+        0 |      0
+(1 row)
+
+== Datos sembrados: roles y usuarios por rol (demo)
+      rol      | usuarios 
+---------------+----------
+ Administrador |        1
+ Camarera      |        1
+ Cocina        |        0
+ Gerente       |        0
+ Recepcionista |        0
+(5 rows)
+
