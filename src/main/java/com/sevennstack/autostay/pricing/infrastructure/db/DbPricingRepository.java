@@ -57,8 +57,8 @@ public class DbPricingRepository implements PricingRepository {
             int roomTypeId, int stayShiftId, LocalDate pricingDate, int isoDay) {
         // Load each configuration value independently from its source table.
         Optional<PricingStayShift> shift = findShift(stayShiftId);
-        Optional<PricingRate> rate = findCurrentRate(roomTypeId, stayShiftId, pricingDate);
-        Optional<PricingOvertimeRate> overtime = findCurrentOvertimeRate(roomTypeId, pricingDate);
+        Optional<RateVersion> rate = findCurrentRate(roomTypeId, stayShiftId, pricingDate);
+        Optional<OvertimeVersion> overtime = findCurrentOvertimeRate(roomTypeId, pricingDate);
         List<PricingSurchargeDay> surchargeDays = jdbcTemplate.query(
                 "SELECT iso_day, name, percentage FROM surcharge_day WHERE iso_day = ?", SURCHARGE_MAPPER, isoDay);
         Optional<PricingSurchargeDay> surcharge = firstOrEmpty(surchargeDays);
@@ -69,11 +69,12 @@ public class DbPricingRepository implements PricingRepository {
 
         // Combine the resolved values into the configuration consumed by the use case.
         PricingStayShift configuredShift = shift.get();
-        PricingRate configuredRate = rate.get();
-        PricingOvertimeRate configuredOvertime = overtime.get();
+        RateVersion configuredRate = rate.get();
+        OvertimeVersion configuredOvertime = overtime.get();
         PricingSurchargeDay configuredSurcharge = surcharge.get();
-        return Optional.of(new StayPricingConfiguration(configuredShift.duration(), configuredRate.amount(),
-                configuredOvertime.hourlyAmount(), configuredSurcharge.percentage(),
+        return Optional.of(new StayPricingConfiguration(configuredRate.id(), configuredOvertime.id(),
+                configuredShift.duration(), configuredRate.amount(), configuredOvertime.hourlyAmount(),
+                configuredSurcharge.percentage(),
                 configuredShift.startTime(), configuredShift.endTime()));
     }
 
@@ -156,16 +157,16 @@ public class DbPricingRepository implements PricingRepository {
      * @param pricingDate date used to select the effective rate
      * @return the matching rate, or empty when none is configured
      */
-    private Optional<PricingRate> findCurrentRate(int roomTypeId, int stayShiftId, LocalDate pricingDate) {
-        List<PricingRate> rates = jdbcTemplate.query("""
-                SELECT room_type_id, stay_shift_id, amount, valid_from
+    private Optional<RateVersion> findCurrentRate(int roomTypeId, int stayShiftId, LocalDate pricingDate) {
+        List<RateVersion> rates = jdbcTemplate.query("""
+                SELECT id, amount, valid_from
                 FROM rate
                 WHERE room_type_id = ? AND stay_shift_id = ? AND valid_from <= ?
                     AND (valid_until IS NULL OR valid_until >= ?)
                 ORDER BY valid_from DESC
-                """, RATE_MAPPER, roomTypeId, stayShiftId, pricingDate, pricingDate);
+                """, RATE_VERSION_MAPPER, roomTypeId, stayShiftId, pricingDate, pricingDate);
         // A quote must not silently choose between overlapping active versions.
-        rejectOverlappingBaseRates(rates);
+        if (rates.size() > 1) throw new ConflictException("overlapping_rate_period");
         return firstOrEmpty(rates);
     }
 
@@ -175,16 +176,16 @@ public class DbPricingRepository implements PricingRepository {
      * @param pricingDate date used to select the effective rate
      * @return the matching rate, or empty when none is configured
      */
-    private Optional<PricingOvertimeRate> findCurrentOvertimeRate(int roomTypeId, LocalDate pricingDate) {
-        List<PricingOvertimeRate> rates = jdbcTemplate.query("""
-                SELECT room_type_id, hourly_amount, valid_from
+    private Optional<OvertimeVersion> findCurrentOvertimeRate(int roomTypeId, LocalDate pricingDate) {
+        List<OvertimeVersion> rates = jdbcTemplate.query("""
+                SELECT id, hourly_amount, valid_from
                 FROM overtime_rate
                 WHERE room_type_id = ? AND valid_from <= ?
                     AND (valid_until IS NULL OR valid_until >= ?)
                 ORDER BY valid_from DESC
-                """, OVERTIME_MAPPER, roomTypeId, pricingDate, pricingDate);
+                """, OVERTIME_VERSION_MAPPER, roomTypeId, pricingDate, pricingDate);
         // A quote must not silently choose between overlapping active versions.
-        rejectOverlappingOvertimeRates(rates);
+        if (rates.size() > 1) throw new ConflictException("overlapping_rate_period");
         return firstOrEmpty(rates);
     }
 
