@@ -17,6 +17,7 @@ import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
 import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
+import com.sevennstack.autostay.shared.domain.service.SystemConfigurationReader;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -37,9 +38,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class BillingUseCase {
     private static final int CURRENCY_SCALE = 2;
     private static final BigDecimal MAX_PERCENTAGE = BigDecimal.valueOf(100);
+    private static final String GRACE_PERIOD_MINUTES_KEY = "pricing_grace_period_minutes";
+    private static final String OVERTIME_INTERVAL_MINUTES_KEY = "pricing_overtime_interval_minutes";
 
     private final BillingRepository billingRepository;
     private final StayPriceCalculator stayPriceCalculator;
+    private final SystemConfigurationReader configurationReader;
     private final VisitDiscountCalculator visitDiscountCalculator;
     private final ReceiptNumberGenerator receiptNumberGenerator;
     private final Clock clock;
@@ -49,16 +53,19 @@ public class BillingUseCase {
      *
      * @param billingRepository billing persistence operations
      * @param stayPriceCalculator historical stay price calculation contract
+     * @param configurationReader validated global configuration access
      * @param visitDiscountCalculator monthly discount calculation contract
      * @param receiptNumberGenerator receipt identifier generation contract
      * @param clock server clock used to validate and timestamp the charge
      * @param businessTimeZone configured time zone used to determine the visit month
      */
     public BillingUseCase(BillingRepository billingRepository, StayPriceCalculator stayPriceCalculator,
-            VisitDiscountCalculator visitDiscountCalculator, ReceiptNumberGenerator receiptNumberGenerator,
-            Clock clock, @Value("${app.business-time-zone}") String businessTimeZone) {
+            SystemConfigurationReader configurationReader, VisitDiscountCalculator visitDiscountCalculator,
+            ReceiptNumberGenerator receiptNumberGenerator, Clock clock,
+            @Value("${app.business-time-zone}") String businessTimeZone) {
         this.billingRepository = billingRepository;
         this.stayPriceCalculator = stayPriceCalculator;
+        this.configurationReader = configurationReader;
         this.visitDiscountCalculator = visitDiscountCalculator;
         this.receiptNumberGenerator = receiptNumberGenerator;
         this.clock = clock;
@@ -187,8 +194,12 @@ public class BillingUseCase {
         LocalDateTime checkOut = LocalDateTime.ofInstant(checkOutAt, businessTimeZone);
         Duration shiftDuration = Duration.between(stay.checkInAt(), stay.scheduledEndAt());
         BigDecimal surchargeRate = stay.surchargePercentage().movePointLeft(2);
+        Duration gracePeriod = Duration.ofMinutes(
+                configurationReader.requirePositiveInteger(GRACE_PERIOD_MINUTES_KEY));
+        Duration overtimeInterval = Duration.ofMinutes(
+                configurationReader.requirePositiveInteger(OVERTIME_INTERVAL_MINUTES_KEY));
         StayPricingInput input = new StayPricingInput(checkIn, checkOut, shiftDuration, stay.shiftPrice(),
-                stay.overtimeHourlyRate(), surchargeRate);
+                stay.overtimeHourlyRate(), surchargeRate, gracePeriod, overtimeInterval);
         return stayPriceCalculator.calculate(input);
     }
 

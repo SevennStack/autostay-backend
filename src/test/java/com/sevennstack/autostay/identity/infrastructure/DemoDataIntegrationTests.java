@@ -13,7 +13,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -55,7 +54,11 @@ class DemoDataIntegrationTests {
     @Test
     void migrationSeedsTheGlobalMonthlyVisitDiscountSettings() {
         // Read the default threshold and percentage inserted by the migration.
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_configuration", Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM system_configuration
+                WHERE configuration_key IN (?, ?)
+                """, Integer.class, "monthly_visit_discount_min_visits", "monthly_visit_discount_percentage"))
+                .isEqualTo(2);
         assertThat(jdbc.queryForObject("""
                 SELECT configuration_value FROM system_configuration
                 WHERE configuration_key = ?
@@ -66,11 +69,16 @@ class DemoDataIntegrationTests {
                 """, String.class, "monthly_visit_discount_percentage")).isEqualTo("10");
 
         // Ensure the schema rejects a duplicate configuration key.
-        assertThatThrownBy(() -> jdbc.update("""
-                INSERT INTO system_configuration (configuration_key, configuration_value)
-                VALUES (?, ?)
-                """, "monthly_visit_discount_min_visits", "8"))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        DataIntegrityViolationException duplicateConfigurationFailure = null;
+        try {
+            jdbc.update("""
+                    INSERT INTO system_configuration (configuration_key, configuration_value)
+                    VALUES (?, ?)
+                    """, "monthly_visit_discount_min_visits", "8");
+        } catch (DataIntegrityViolationException exception) {
+            duplicateConfigurationFailure = exception;
+        }
+        assertThat(duplicateConfigurationFailure).isNotNull();
     }
 
     @Test
