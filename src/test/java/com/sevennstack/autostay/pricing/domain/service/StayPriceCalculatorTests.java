@@ -11,7 +11,6 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Verifies stay price calculations, surcharges, and input validation. */
 class StayPriceCalculatorTests {
@@ -158,26 +157,39 @@ class StayPriceCalculatorTests {
         LocalDateTime checkIn = LocalDateTime.of(2026, 12, 10, 10, 0);
 
         // Attempt to construct pricing input with an invalid price.
-        assertThatThrownBy(() -> input(checkIn, checkIn.plusHours(3), "-1.00", "40.00"))
-                .isInstanceOf(IllegalArgumentException.class);
+        IllegalArgumentException failure = null;
+        try {
+            input(checkIn, checkIn.plusHours(3), "-1.00", "40.00");
+        } catch (IllegalArgumentException exception) {
+            failure = exception;
+        }
+        assertThat(failure).isNotNull();
     }
 
     /** Rejects a missing input before calculating a price. */
     @Test
     void rejectsNullPricingInput() {
         // Attempt a calculation without stay details.
-        assertThatThrownBy(() -> calculator.calculate(null))
-                .isInstanceOf(NullPointerException.class)
-                .hasMessage("input must not be null");
+        NullPointerException failure = null;
+        try {
+            calculator.calculate(null);
+        } catch (NullPointerException exception) {
+            failure = exception;
+        }
+        assertThat(failure).hasMessage("input must not be null");
     }
 
     /** Rejects a missing check-in time when creating calculation input. */
     @Test
     void rejectsNullCheckIn() {
         // Attempt to construct input without a check-in value.
-        assertThatThrownBy(() -> input(null, LocalDateTime.of(2026, 12, 10, 13, 0), "120.00", "40.00"))
-                .isInstanceOf(NullPointerException.class)
-                .hasMessage("checkIn must not be null");
+        NullPointerException failure = null;
+        try {
+            input(null, LocalDateTime.of(2026, 12, 10, 13, 0), "120.00", "40.00");
+        } catch (NullPointerException exception) {
+            failure = exception;
+        }
+        assertThat(failure).hasMessage("checkIn must not be null");
     }
 
     /** Calculates a three-hour stay with a chosen overtime duration.
