@@ -6,7 +6,7 @@ import java.time.Instant;
  *
  * @param id reservation identifier
  * @param expectedArrivalAt agreed arrival timestamp
- * @param expiresAt deadline twenty minutes after the agreed arrival
+ * @param expiresAt deadline after the configured no-show grace period
  */
 public record BoardReservationResult(int id, Instant expectedArrivalAt, Instant expiresAt) {
 }

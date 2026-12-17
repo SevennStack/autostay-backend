@@ -93,6 +93,13 @@ public class DbPaymentRepository implements PaymentRepository {
 
     /** {@inheritDoc} */
     @Override
+    public List<PaymentDetails> findActivePaymentsForReservationForUpdate(int reservationId) {
+        return jdbcTemplate.query(PAYMENT_SELECT + " WHERE p.reservation_id = ? AND p.voided = FALSE"
+                + " ORDER BY p.id FOR UPDATE OF p", PAYMENT_MAPPER, reservationId);
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public Optional<PaymentMethodDetails> findPaymentMethod(String code) {
         List<PaymentMethodDetails> matches = jdbcTemplate.query("""
                 SELECT id, code

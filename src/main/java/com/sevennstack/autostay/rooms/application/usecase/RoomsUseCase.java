@@ -5,6 +5,7 @@ import com.sevennstack.autostay.rooms.domain.dto.RoomType;
 import com.sevennstack.autostay.rooms.domain.dto.RoomQuery;
 import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import com.sevennstack.autostay.rooms.domain.entity.Room;
+import com.sevennstack.autostay.rooms.domain.enums.RoomStatus;
 import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
@@ -14,13 +15,17 @@ import com.sevennstack.autostay.rooms.domain.repository.RoomTypeRepository;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.shared.domain.enums.Role;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
-import java.util.stream.Collectors;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 
+/** Coordinates room state transitions and branch-scoped room operations. */
 @Service
 @Transactional(readOnly = true)
 public class RoomsUseCase {
@@ -29,6 +34,13 @@ public class RoomsUseCase {
     private final RoomTypeRepository roomTypeRepository;
     private final Clock clock;
 
+    /** Creates the room use case with persistence and branch contracts.
+     *
+     * @param roomRepository room lookup and state persistence
+     * @param branchRepository branch validation
+     * @param roomTypeRepository room type lookup
+     * @param clock server clock
+     */
     public RoomsUseCase(RoomRepository roomRepository, BranchRepository branchRepository,
             RoomTypeRepository roomTypeRepository, Clock clock) {
         this.roomRepository = roomRepository;
@@ -37,16 +49,26 @@ public class RoomsUseCase {
         this.clock = clock;
     }
 
+    /** Lists rooms with their type labels for an authorized branch. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResult<RoomResult> list(AuthenticatedUser actor, RoomQuery query, boolean admin) {
         if (admin) requireAdministrator(actor);
         else requireReader(actor);
         int selectedBranch = resolveBranch(actor, query.branchId());
         PageResult<Room> rooms = roomRepository.search(query.scopedTo(selectedBranch, admin));
-        var typeIds = rooms.content().stream().map(Room::getRoomTypeId).collect(Collectors.toSet());
-        Map<Integer, String> types = roomTypeRepository.findByIds(typeIds).stream()
-                .collect(Collectors.toMap(RoomType::id, RoomType::name));
-        return rooms.map(room -> RoomResult.from(room, types.get(room.getRoomTypeId())));
+        Set<Integer> typeIds = new HashSet<>();
+        for (Room room : rooms.content()) {
+            typeIds.add(room.getRoomTypeId());
+        }
+        Map<Integer, String> types = new HashMap<>();
+        for (RoomType type : roomTypeRepository.findByIds(typeIds)) {
+            types.put(type.id(), type.name());
+        }
+        List<RoomResult> results = new ArrayList<>();
+        for (Room room : rooms.content()) {
+            results.add(RoomResult.from(room, types.get(room.getRoomTypeId())));
+        }
+        return new PageResult<>(results, rooms.page(), rooms.size(), rooms.totalElements());
     }
 
     public RoomResult get(AuthenticatedUser actor, int id) {
@@ -66,51 +88,157 @@ public class RoomsUseCase {
         return result(find(id, false));
     }
 
+    /** Updates editable room labels and type. */
     @Transactional
     public RoomResult update(AuthenticatedUser actor, int id, int roomTypeId, String number, String garageNumber) {
         requireAdministrator(actor);
         requireType(roomTypeId);
         requireCode(number);
         requireCode(garageNumber);
-        return change(id, actor, room -> room.edit(roomTypeId, number, garageNumber));
+        Room room = find(id, true);
+        var previousStatus = room.getStatus();
+        room.edit(roomTypeId, number, garageNumber);
+        return saveChange(room, previousStatus, actor);
     }
 
+    /** Enables or disables a room, validating its current lifecycle state. */
     @Transactional
     public RoomResult setActive(AuthenticatedUser actor, int id, boolean active) {
         requireAdministrator(actor);
-        return change(id, actor, room -> room.setActive(active));
+        Room room = find(id, true);
+        var previousStatus = room.getStatus();
+        room.setActive(active);
+        return saveChange(room, previousStatus, actor);
     }
 
+    /** Starts room maintenance with a required note. */
     @Transactional
     public RoomResult startMaintenance(AuthenticatedUser actor, int id, String note) {
         requireAdministrator(actor);
         if (note == null || note.isBlank() || note.strip().length() > 200) {
             throw new InvalidRequestException();
         }
-        return change(id, actor, room -> room.startMaintenance(note.strip(), clock.instant()));
+        Room room = find(id, true);
+        var previousStatus = room.getStatus();
+        room.startMaintenance(note.strip(), clock.instant());
+        return saveChange(room, previousStatus, actor);
     }
 
+    /** Ends maintenance and returns a room to availability. */
     @Transactional
     public RoomResult endMaintenance(AuthenticatedUser actor, int id) {
         requireAdministrator(actor);
-        return change(id, actor, room -> room.endMaintenance(clock.instant()));
+        Room room = find(id, true);
+        var previousStatus = room.getStatus();
+        room.endMaintenance(clock.instant());
+        return saveChange(room, previousStatus, actor);
     }
 
     // Internal integration contract: the stays use case must join this transaction
     // so that stay creation and room assignment commit or roll back together.
+    /** Occupies an available room for a direct check-in. */
     @Transactional
     public RoomResult assignDirectly(AuthenticatedUser actor, int id) {
-        if (actor == null || actor.role() != Role.RECEPTIONIST) throw new ForbiddenException();
-        return change(id, actor, room -> {
-            resolveBranch(actor, room.getBranchId());
-            room.assignDirectly(clock.instant());
-        });
+        if (actor == null || actor.role() != Role.RECEPTIONIST) {
+            throw new ForbiddenException();
+        }
+        Room room = find(id, true);
+        resolveBranch(actor, room.getBranchId());
+        var previousStatus = room.getStatus();
+        room.assignDirectly(clock.instant());
+        return saveChange(room, previousStatus, actor);
     }
 
-    private RoomResult change(int id, AuthenticatedUser actor, Consumer<Room> action) {
+    /** Reserves an available room for a reservation in the actor's branch.
+     *
+     * @param actor authenticated receptionist
+     * @param id room identifier
+     * @return room after reservation
+     */
+    @Transactional
+    public RoomResult reserveForReservation(AuthenticatedUser actor, int id) {
+        if (actor == null || actor.role() != Role.RECEPTIONIST) {
+            throw new ForbiddenException();
+        }
+
+        // Lock the room before changing availability so concurrent reservations cannot claim it twice.
+        Room room = find(id, true);
+        resolveBranch(actor, room.getBranchId());
+        var previousStatus = room.getStatus();
+        room.reserve(clock.instant());
+        roomRepository.save(room);
+        roomRepository.recordStatusChange(room, previousStatus, actor.userId());
+        return result(room);
+    }
+
+    /** Releases a reserved room as part of a receptionist reservation cancellation.
+     *
+     * @param actor authenticated receptionist
+     * @param id room identifier
+     * @return room after it becomes available
+     */
+    @Transactional
+    public RoomResult releaseForReservation(AuthenticatedUser actor, int id) {
+        if (actor == null || actor.role() != Role.RECEPTIONIST) {
+            throw new ForbiddenException();
+        }
+
+        // Lock the room so cancellation cannot overwrite a concurrent arrival transition.
+        Room room = find(id, true);
+        resolveBranch(actor, room.getBranchId());
+        var previousStatus = room.getStatus();
+        room.releaseReservation(clock.instant());
+        roomRepository.save(room);
+        roomRepository.recordStatusChange(room, previousStatus, actor.userId());
+        return result(room);
+    }
+
+    /** Occupies a reserved room during check-in for its pending reservation.
+     *
+     * @param actor authenticated receptionist
+     * @param id room identifier
+     * @return room after it becomes occupied
+     */
+    @Transactional
+    public RoomResult assignReservedForReservation(AuthenticatedUser actor, int id) {
+        if (actor == null || actor.role() != Role.RECEPTIONIST) {
+            throw new ForbiddenException();
+        }
+
+        // Lock the room so a cancellation or no-show cannot release it during arrival.
+        Room room = find(id, true);
+        resolveBranch(actor, room.getBranchId());
+        var previousStatus = room.getStatus();
+        room.occupyReserved(clock.instant());
+        roomRepository.save(room);
+        roomRepository.recordStatusChange(room, previousStatus, actor.userId());
+        return result(room);
+    }
+
+    /** Releases a reserved room for a system-processed reservation no-show.
+     *
+     * @param id room identifier
+     * @return room after it becomes available
+     */
+    @Transactional
+    public RoomResult releaseForNoShow(int id) {
         Room room = find(id, true);
         var previousStatus = room.getStatus();
-        action.accept(room);
+        room.releaseReservation(clock.instant());
+        roomRepository.save(room);
+        // A system no-show has no human user; the audit context and history user are intentionally null.
+        roomRepository.recordStatusChange(room, previousStatus, null);
+        return result(room);
+    }
+
+    /** Persists a room change and records a history row when its status changed.
+     *
+     * @param room changed room
+     * @param previousStatus room status before the operation
+     * @param actor authenticated user performing the change
+     * @return persisted room result
+     */
+    private RoomResult saveChange(Room room, RoomStatus previousStatus, AuthenticatedUser actor) {
         roomRepository.save(room);
         if (previousStatus != room.getStatus()) {
             roomRepository.recordStatusChange(room, previousStatus, actor.userId());
@@ -119,13 +247,19 @@ public class RoomsUseCase {
     }
 
     private Room find(int id, boolean lock) {
-        return (lock ? roomRepository.findByIdForUpdate(id) : roomRepository.findById(id))
-                .orElseThrow(() -> new ResourceNotFoundException("room_not_found"));
+        var room = lock ? roomRepository.findByIdForUpdate(id) : roomRepository.findById(id);
+        if (room.isEmpty()) {
+            throw new ResourceNotFoundException("room_not_found");
+        }
+        return room.get();
     }
 
     private RoomResult result(Room room) {
-        String type = roomTypeRepository.findById(room.getRoomTypeId()).orElseThrow().name();
-        return RoomResult.from(room, type);
+        var type = roomTypeRepository.findById(room.getRoomTypeId());
+        if (type.isEmpty()) {
+            throw new ResourceNotFoundException("room_type_not_found");
+        }
+        return RoomResult.from(room, type.get().name());
     }
 
     private int resolveBranch(AuthenticatedUser actor, Integer requested) {

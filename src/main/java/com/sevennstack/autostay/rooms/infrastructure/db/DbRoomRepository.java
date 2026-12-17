@@ -6,6 +6,8 @@ import com.sevennstack.autostay.rooms.domain.entity.Room;
 import com.sevennstack.autostay.rooms.domain.enums.RoomStatus;
 import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import com.sevennstack.autostay.rooms.domain.repository.RoomRepository;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -16,14 +18,25 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+/** Persists rooms and their operational status history. */
 @Repository
 public class DbRoomRepository implements RoomRepository {
-    private static final RowMapper<Room> MAPPER = (row, index) -> new Room(row.getInt("id"),
-            row.getInt("branch_id"), row.getInt("room_type_id"), row.getString("number"),
-            row.getString("garage_number"), RoomStatus.valueOf(row.getString("status")),
-            row.getTimestamp("status_since").toInstant(), row.getBoolean("active"), row.getString("maintenance_note"));
+    private static final RowMapper<Room> MAPPER = new RowMapper<>() {
+        /** {@inheritDoc} */
+        @Override
+        public Room mapRow(ResultSet row, int rowNumber) throws SQLException {
+            return new Room(row.getInt("id"), row.getInt("branch_id"), row.getInt("room_type_id"),
+                    row.getString("number"), row.getString("garage_number"),
+                    RoomStatus.valueOf(row.getString("status")), row.getTimestamp("status_since").toInstant(),
+                    row.getBoolean("active"), row.getString("maintenance_note"));
+        }
+    };
     private final JdbcTemplate jdbcTemplate;
 
+    /** Creates the room JDBC adapter.
+     *
+     * @param jdbcTemplate database access helper
+     */
     public DbRoomRepository(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
@@ -73,12 +86,14 @@ public class DbRoomRepository implements RoomRepository {
 
     @Override
     public Optional<Room> findById(int id) {
-        return jdbcTemplate.query("SELECT * FROM room WHERE id = ?", MAPPER, id).stream().findFirst();
+        List<Room> rooms = jdbcTemplate.query("SELECT * FROM room WHERE id = ?", MAPPER, id);
+        return firstOrEmpty(rooms);
     }
 
     @Override
     public Optional<Room> findByIdForUpdate(int id) {
-        return jdbcTemplate.query("SELECT * FROM room WHERE id = ? FOR UPDATE", MAPPER, id).stream().findFirst();
+        List<Room> rooms = jdbcTemplate.query("SELECT * FROM room WHERE id = ? FOR UPDATE", MAPPER, id);
+        return firstOrEmpty(rooms);
     }
 
     @Override
@@ -106,13 +121,22 @@ public class DbRoomRepository implements RoomRepository {
         }
     }
 
+    /** {@inheritDoc} */
     @Override
-    public void recordStatusChange(Room room, RoomStatus previousStatus, int userId) {
+    public void recordStatusChange(Room room, RoomStatus previousStatus, Integer userId) {
         jdbcTemplate.update("""
                 INSERT INTO room_status_history (room_id, previous_status, new_status, user_id, changed_at)
                 VALUES (?, ?, ?, ?, ?)
                 """, room.getId(), previousStatus.name(), room.getStatus().name(), userId,
                 Timestamp.from(room.getStatusSince()));
+    }
+
+    /** Returns the first result as an optional value. */
+    private Optional<Room> firstOrEmpty(List<Room> rooms) {
+        if (rooms.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(rooms.getFirst());
     }
 
     private ConflictException duplicate(DuplicateKeyException exception) {

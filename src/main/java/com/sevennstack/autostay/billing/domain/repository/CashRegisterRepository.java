@@ -2,6 +2,7 @@ package com.sevennstack.autostay.billing.domain.repository;
 
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterQuery;
+import com.sevennstack.autostay.billing.domain.dto.CashMovementSummary;
 import com.sevennstack.autostay.billing.domain.dto.StaffShiftDetails;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterStatus;
 import com.sevennstack.autostay.shared.domain.dto.PageResult;
@@ -81,6 +82,13 @@ public interface CashRegisterRepository {
      * @return expected cash amount
      */
     BigDecimal calculateExpectedCash(int cashRegisterShiftId);
+
+    /** Calculates cash payments, cash refunds, and expected drawer balance together.
+     *
+     * @param cashRegisterShiftId register identifier
+     * @return gross cash movements and expected cash
+     */
+    CashMovementSummary calculateCashMovements(int cashRegisterShiftId);
 
     /** Stores the closing reconciliation.
      *

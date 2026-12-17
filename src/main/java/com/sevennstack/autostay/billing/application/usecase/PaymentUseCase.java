@@ -6,11 +6,17 @@ import com.sevennstack.autostay.billing.domain.dto.PaymentCommand;
 import com.sevennstack.autostay.billing.domain.dto.PaymentDetails;
 import com.sevennstack.autostay.billing.domain.dto.PaymentDraft;
 import com.sevennstack.autostay.billing.domain.dto.PaymentMethodDetails;
+import com.sevennstack.autostay.billing.domain.dto.PaymentRefundCommand;
+import com.sevennstack.autostay.billing.domain.dto.PaymentRefundResult;
 import com.sevennstack.autostay.billing.domain.dto.PaymentResult;
+import com.sevennstack.autostay.billing.domain.dto.RefundDetails;
+import com.sevennstack.autostay.billing.domain.dto.RefundDraft;
 import com.sevennstack.autostay.billing.domain.dto.ReservationPaymentTarget;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterStatus;
 import com.sevennstack.autostay.billing.domain.repository.CashRegisterRepository;
 import com.sevennstack.autostay.billing.domain.repository.PaymentRepository;
+import com.sevennstack.autostay.billing.domain.repository.RefundRepository;
+import com.sevennstack.autostay.billing.domain.service.RefundReferenceGenerator;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.shared.domain.enums.Role;
 import com.sevennstack.autostay.shared.domain.exception.ConflictException;
@@ -21,12 +27,14 @@ import com.sevennstack.autostay.shared.domain.service.AuditUserContext;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Coordinates payment recording, balance calculation, and audited voiding. */
+/** Coordinates payment recording, refunds, balance calculation, and audited voiding. */
 @Service
 @Transactional(readOnly = true)
 public class PaymentUseCase {
@@ -39,6 +47,8 @@ public class PaymentUseCase {
 
     private final PaymentRepository paymentRepository;
     private final CashRegisterRepository cashRegisterRepository;
+    private final RefundRepository refundRepository;
+    private final RefundReferenceGenerator refundReferenceGenerator;
     private final AuditUserContext auditUserContext;
     private final Clock clock;
 
@@ -46,13 +56,18 @@ public class PaymentUseCase {
      *
      * @param paymentRepository payment persistence operations
      * @param cashRegisterRepository cash-register locking and lookup operations
+     * @param refundRepository refund persistence operations
+     * @param refundReferenceGenerator simulated refund reference generator
      * @param auditUserContext transaction-local audit actor context
      * @param clock server clock used to timestamp payments
      */
     public PaymentUseCase(PaymentRepository paymentRepository,
-            CashRegisterRepository cashRegisterRepository, AuditUserContext auditUserContext, Clock clock) {
+            CashRegisterRepository cashRegisterRepository, RefundRepository refundRepository,
+            RefundReferenceGenerator refundReferenceGenerator, AuditUserContext auditUserContext, Clock clock) {
         this.paymentRepository = paymentRepository;
         this.cashRegisterRepository = cashRegisterRepository;
+        this.refundRepository = refundRepository;
+        this.refundReferenceGenerator = refundReferenceGenerator;
         this.auditUserContext = auditUserContext;
         this.clock = clock;
     }
@@ -120,6 +135,135 @@ public class PaymentUseCase {
         return createResult(payment, null, balanceDue);
     }
 
+    /** Records a full or partial return of a pending reservation deposit.
+     *
+     * @param actor authenticated receptionist assigned to the open register
+     * @param reservationId reservation identifier
+     * @param command amount, refund method, and receiving register
+     * @return persisted refund movements and remaining refundable amount
+     */
+    @Transactional
+    public PaymentRefundResult refundReservationDeposit(AuthenticatedUser actor, int reservationId,
+            PaymentRefundCommand command) {
+        requireReceptionist(actor);
+        validateIdentifier(reservationId, "reservation_id_invalid");
+        if (command == null) {
+            throw new InvalidRequestException();
+        }
+
+        // Lock the reservation and register before original payments, matching existing Billing lock order.
+        ReservationPaymentTarget target = findReservationForUpdate(reservationId);
+        validateReservationTarget(target, actor, true);
+        CashRegisterDetails register = findOpenRegisterForUpdate(command.cashRegisterShiftId());
+        requireRegisterAccess(actor, register, false);
+        PaymentMethodDetails method = findPaymentMethod(command.paymentMethodCode());
+        List<PaymentDetails> payments = paymentRepository.findActivePaymentsForReservationForUpdate(reservationId);
+
+        // Only the unreturned portion of each non-voided original payment can be refunded.
+        List<RefundablePayment> refundablePayments = new ArrayList<>();
+        BigDecimal refundableTotal = BigDecimal.ZERO.setScale(CURRENCY_SCALE);
+        for (PaymentDetails payment : payments) {
+            BigDecimal alreadyRefunded = refundRepository.sumRefundsForPayment(payment.paymentId());
+            BigDecimal refundableAmount = payment.amount().subtract(alreadyRefunded)
+                    .setScale(CURRENCY_SCALE, RoundingMode.UNNECESSARY);
+            if (refundableAmount.signum() < 0) {
+                throw new ConflictException("payment_refund_balance_inconsistent");
+            }
+            if (refundableAmount.signum() > 0) {
+                refundablePayments.add(new RefundablePayment(payment, refundableAmount));
+                refundableTotal = refundableTotal.add(refundableAmount);
+            }
+        }
+        if (refundableTotal.signum() <= 0) {
+            throw new ConflictException("reservation_deposit_not_refundable");
+        }
+
+        BigDecimal requestedAmount = command.amount() == null
+                ? refundableTotal : normalizeAmount(command.amount());
+        if (requestedAmount.compareTo(refundableTotal) > 0) {
+            throw new InvalidRequestException("refund_exceeds_paid_amount");
+        }
+
+        // Split a requested refund across locked original payments without changing those payment rows.
+        auditUserContext.setCurrentUser(actor.userId());
+        List<RefundDetails> refunds = new ArrayList<>();
+        BigDecimal remainingToRefund = requestedAmount;
+        for (RefundablePayment refundablePayment : refundablePayments) {
+            if (remainingToRefund.signum() == 0) {
+                break;
+            }
+            BigDecimal amount = remainingToRefund.min(refundablePayment.remainingAmount());
+            RefundDraft draft = new RefundDraft(refundablePayment.payment().paymentId(),
+                    refundReferenceGenerator.generate(), register.id(), method.id(), amount,
+                    actor.userId(), clock.instant());
+            refunds.add(refundRepository.create(draft));
+            remainingToRefund = remainingToRefund.subtract(amount);
+        }
+        if (remainingToRefund.signum() != 0) {
+            throw new ConflictException("payment_refund_balance_inconsistent");
+        }
+        return new PaymentRefundResult(requestedAmount, refundableTotal.subtract(requestedAmount), refunds);
+    }
+
+    /** Returns the amount of an active reservation deposit still held by the business.
+     *
+     * @param actor authenticated receptionist assigned to the reservation's branch
+     * @param reservationId reservation identifier
+     * @return active payments less any existing refund movements
+     */
+    @Transactional
+    public BigDecimal getRefundableReservationDeposit(AuthenticatedUser actor, int reservationId) {
+        requireReceptionist(actor);
+        validateIdentifier(reservationId, "reservation_id_invalid");
+        ReservationPaymentTarget target = findReservationForUpdate(reservationId);
+        validateReservationTarget(target, actor, true);
+        List<PaymentDetails> payments = paymentRepository.findActivePaymentsForReservationForUpdate(reservationId);
+        BigDecimal refundableTotal = BigDecimal.ZERO.setScale(CURRENCY_SCALE);
+        for (PaymentDetails payment : payments) {
+            BigDecimal alreadyRefunded = refundRepository.sumRefundsForPayment(payment.paymentId());
+            BigDecimal refundableAmount = payment.amount().subtract(alreadyRefunded)
+                    .setScale(CURRENCY_SCALE, RoundingMode.UNNECESSARY);
+            if (refundableAmount.signum() < 0) {
+                throw new ConflictException("payment_refund_balance_inconsistent");
+            }
+            refundableTotal = refundableTotal.add(refundableAmount);
+        }
+        return refundableTotal;
+    }
+
+    /** Ensures a pending reservation still has its full required deposit collected.
+     *
+     * @param actor authenticated receptionist assigned to the reservation's branch
+     * @param reservationId reservation identifier
+     */
+    @Transactional
+    public void requireReservationDepositPaid(AuthenticatedUser actor, int reservationId) {
+        requireReceptionist(actor);
+        validateIdentifier(reservationId, "reservation_id_invalid");
+        ReservationPaymentTarget target = findReservationForUpdate(reservationId);
+        validateReservationTarget(target, actor, true);
+        BigDecimal balance = calculateBalance(target.depositAmount(),
+                paymentRepository.sumPaymentsForReservation(reservationId));
+        if (balance.signum() > 0) {
+            throw new ConflictException("reservation_deposit_not_paid");
+        }
+    }
+
+    /** Returns the paid deposit for a reservation being processed by the no-show scheduler.
+     *
+     * @param reservationId reservation identifier already locked by its use case
+     * @return amount of non-voided payments
+     */
+    @Transactional
+    public BigDecimal getCollectedReservationDepositForNoShow(int reservationId) {
+        validateIdentifier(reservationId, "reservation_id_invalid");
+        ReservationPaymentTarget target = findReservationForUpdate(reservationId);
+        if (!PENDING_RESERVATION_STATUS.equals(target.status())) {
+            throw new ConflictException("reservation_not_pending");
+        }
+        return paymentRepository.sumPaymentsForReservation(reservationId);
+    }
+
     /** Voids an existing payment without deleting its original row.
      *
      * @param actor authenticated receptionist or branch manager
@@ -145,6 +289,9 @@ public class PaymentUseCase {
         } else if (initialPayment.reservationId() != null && initialPayment.chargeId() == null) {
             reservationTarget = findReservationForUpdate(initialPayment.reservationId());
             requireTargetBranch(reservationTarget.branchId(), actor);
+            if (!PENDING_RESERVATION_STATUS.equals(reservationTarget.status())) {
+                throw new ConflictException("payment_target_not_payable");
+            }
         } else {
             throw new ConflictException("payment_target_invalid");
         }
@@ -159,6 +306,9 @@ public class PaymentUseCase {
         PaymentDetails lockedPayment = lockedPaymentResult.get();
         if (lockedPayment.voided()) {
             throw new ConflictException("payment_already_voided");
+        }
+        if (refundRepository.sumRefundsForPayment(paymentId).signum() > 0) {
+            throw new ConflictException("payment_has_refunds");
         }
         // Establish the audit actor before the trigger observes the payment update.
         auditUserContext.setCurrentUser(actor.userId());
@@ -438,5 +588,9 @@ public class PaymentUseCase {
     private PaymentResult createResult(PaymentDetails payment, String chargeReceiptNumber,
             BigDecimal balanceDue) {
         return new PaymentResult(payment, "PAY-" + payment.paymentId(), chargeReceiptNumber, balanceDue);
+    }
+
+    /** Holds one original payment and the amount that remains eligible for refund. */
+    private record RefundablePayment(PaymentDetails payment, BigDecimal remainingAmount) {
     }
 }

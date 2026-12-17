@@ -2,6 +2,7 @@ package com.sevennstack.autostay.billing.infrastructure.db;
 
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterQuery;
+import com.sevennstack.autostay.billing.domain.dto.CashMovementSummary;
 import com.sevennstack.autostay.billing.domain.dto.StaffShiftDetails;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterSort;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterStatus;
@@ -159,16 +160,46 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
     /** {@inheritDoc} */
     @Override
     public BigDecimal calculateExpectedCash(int cashRegisterShiftId) {
+        return calculateCashMovements(cashRegisterShiftId).expectedCash();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public CashMovementSummary calculateCashMovements(int cashRegisterShiftId) {
         return jdbcTemplate.queryForObject("""
-                SELECT crs.opening_amount + COALESCE((
+                SELECT COALESCE((
                     SELECT SUM(p.amount)
                     FROM payment p
                     JOIN payment_method pm ON pm.id = p.payment_method_id
                     WHERE p.cash_register_shift_id = crs.id AND p.voided = FALSE AND pm.is_cash = TRUE
-                ), 0)
+                ), 0) AS cash_payments,
+                COALESCE((
+                    SELECT SUM(pr.amount)
+                    FROM payment_refund pr
+                    JOIN payment_method pm ON pm.id = pr.payment_method_id
+                    WHERE pr.cash_register_shift_id = crs.id AND pm.is_cash = TRUE
+                ), 0) AS cash_refunds,
+                crs.opening_amount + COALESCE((
+                    SELECT SUM(p.amount)
+                    FROM payment p
+                    JOIN payment_method pm ON pm.id = p.payment_method_id
+                    WHERE p.cash_register_shift_id = crs.id AND p.voided = FALSE AND pm.is_cash = TRUE
+                ), 0) - COALESCE((
+                    SELECT SUM(pr.amount)
+                    FROM payment_refund pr
+                    JOIN payment_method pm ON pm.id = pr.payment_method_id
+                    WHERE pr.cash_register_shift_id = crs.id AND pm.is_cash = TRUE
+                ), 0) AS expected_cash
                 FROM cash_register_shift crs
                 WHERE crs.id = ?
-                """, BigDecimal.class, cashRegisterShiftId);
+                """, new RowMapper<>() {
+            /** {@inheritDoc} */
+            @Override
+            public CashMovementSummary mapRow(ResultSet row, int rowNumber) throws SQLException {
+                return new CashMovementSummary(row.getBigDecimal("cash_payments"),
+                        row.getBigDecimal("cash_refunds"), row.getBigDecimal("expected_cash"));
+            }
+        }, cashRegisterShiftId);
     }
 
     /** {@inheritDoc} */

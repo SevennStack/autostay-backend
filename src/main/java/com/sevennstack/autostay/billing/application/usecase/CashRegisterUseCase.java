@@ -3,6 +3,7 @@ package com.sevennstack.autostay.billing.application.usecase;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterQuery;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterSummary;
+import com.sevennstack.autostay.billing.domain.dto.CashMovementSummary;
 import com.sevennstack.autostay.billing.domain.dto.StaffShiftDetails;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterStatus;
 import com.sevennstack.autostay.billing.domain.repository.CashRegisterRepository;
@@ -140,11 +141,10 @@ public class CashRegisterUseCase {
             throw new ConflictException("cash_register_not_open");
         }
 
-        // The closing operation recalculates this total under a row lock before persisting it.
-        BigDecimal expectedCash = cashRegisterRepository.calculateExpectedCash(id);
-        BigDecimal cashPayments = expectedCash.subtract(register.openingAmount());
+        // Keep gross payments, refunds, and the net expected drawer amount visible to the client.
+        CashMovementSummary movements = cashRegisterRepository.calculateCashMovements(id);
         return new CashRegisterSummary(register.id(), register.openedAt(), register.openingAmount(),
-                cashPayments, expectedCash);
+                movements.cashPayments(), movements.cashRefunds(), movements.expectedCash());
     }
 
     /** Closes an open register and stores the expected-versus-declared cash reconciliation.

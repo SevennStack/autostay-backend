@@ -6,6 +6,7 @@ import com.sevennstack.autostay.rooms.application.model.BoardRevision;
 import com.sevennstack.autostay.rooms.application.model.BoardRoomResult;
 import com.sevennstack.autostay.rooms.application.model.BoardStayResult;
 import com.sevennstack.autostay.rooms.application.model.RoomResult;
+import com.sevennstack.autostay.reservations.application.service.ReservationConfigurationService;
 import com.sevennstack.autostay.rooms.domain.dto.BoardStayDetails;
 import com.sevennstack.autostay.rooms.domain.dto.BoardReservationDetails;
 import com.sevennstack.autostay.rooms.domain.dto.RoomQuery;
@@ -34,11 +35,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(readOnly = true)
 public class RoomBoardUseCase {
-    private static final long RESERVATION_GRACE_MINUTES = 20;
     private final RoomsUseCase roomsUseCase;
     private final RoomBoardRepository roomBoardRepository;
     private final BranchRepository branchRepository;
     private final SystemConfigurationReader systemConfigurationReader;
+    private final ReservationConfigurationService reservationConfigurationService;
     private final Clock clock;
 
     /** Creates the room-board use case.
@@ -47,17 +48,26 @@ public class RoomBoardUseCase {
      * @param roomBoardRepository operational board projection
      * @param branchRepository branch lookup for board subscriptions
      * @param systemConfigurationReader board alert configuration
+     * @param reservationConfigurationService configured reservation grace period
      * @param clock server clock
      */
     public RoomBoardUseCase(RoomsUseCase roomsUseCase, RoomBoardRepository roomBoardRepository,
-            BranchRepository branchRepository, SystemConfigurationReader systemConfigurationReader, Clock clock) {
+            BranchRepository branchRepository, SystemConfigurationReader systemConfigurationReader,
+            ReservationConfigurationService reservationConfigurationService, Clock clock) {
         this.roomsUseCase = roomsUseCase;
         this.roomBoardRepository = roomBoardRepository;
         this.branchRepository = branchRepository;
         this.systemConfigurationReader = systemConfigurationReader;
+        this.reservationConfigurationService = reservationConfigurationService;
         this.clock = clock;
     }
 
+    /** Lists a consistent page of rooms with stay, reservation, and cleaning details.
+     *
+     * @param actor authenticated receptionist or manager
+     * @param query room filters and pagination
+     * @return room-board page and snapshot timestamp
+     */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public BoardPageResult list(AuthenticatedUser actor, RoomQuery query) {
         if (query == null) {
@@ -67,6 +77,7 @@ public class RoomBoardUseCase {
         PageResult<RoomResult> rooms = roomsUseCase.list(actor, query, false);
         int branchId = query.branchId() == null ? actor.branchId() : query.branchId();
         int minutes = systemConfigurationReader.requirePositiveInteger("shift_alert_minutes");
+        Duration reservationGracePeriod = reservationConfigurationService.getNoShowGracePeriod();
         Instant now = clock.instant();
         Set<Integer> ids = new HashSet<>();
         for (RoomResult room : rooms.content()) {
@@ -77,7 +88,7 @@ public class RoomBoardUseCase {
         for (RoomResult room : rooms.content()) {
             var detail = details.get(room.id());
             boardRooms.add(new BoardRoomResult(room, detail == null ? null : stay(detail.stay(), now, minutes),
-                    detail == null ? null : reservation(detail.reservation()),
+                    detail == null ? null : reservation(detail.reservation(), reservationGracePeriod),
                     detail == null ? null : detail.cleaning()));
         }
         PageResult<BoardRoomResult> boardPage = new PageResult<>(boardRooms, rooms.page(), rooms.size(),
@@ -148,11 +159,11 @@ public class RoomBoardUseCase {
      * @param reservation pending reservation details
      * @return reservation details with its derived expiration, or null when absent
      */
-    private BoardReservationResult reservation(BoardReservationDetails reservation) {
+    private BoardReservationResult reservation(BoardReservationDetails reservation, Duration gracePeriod) {
         if (reservation == null) {
             return null;
         }
-        Instant expiresAt = reservation.expectedArrivalAt().plus(Duration.ofMinutes(RESERVATION_GRACE_MINUTES));
+        Instant expiresAt = reservation.expectedArrivalAt().plus(gracePeriod);
         return new BoardReservationResult(reservation.id(), reservation.expectedArrivalAt(), expiresAt);
     }
 }

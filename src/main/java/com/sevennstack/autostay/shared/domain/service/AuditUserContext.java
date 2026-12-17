@@ -7,4 +7,7 @@ public interface AuditUserContext {
      * @param userId authenticated user identifier
      */
     void setCurrentUser(int userId);
+
+    /** Clears the transaction-local audit user for automated system events. */
+    void clearCurrentUser();
 }
