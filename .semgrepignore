@@ -1,0 +1,22 @@
+# Semgrep respeta .gitignore (target/, .env, .vscode/ ya quedan fuera). Aqui se anade lo demas.
+# OJO: al existir este archivo Semgrep NO aplica su lista por defecto (que excluye test/ y tests/),
+# asi que src/test/ SI se escanea; los hallazgos de pruebas se clasifican en el informe EA-05.
+
+# Binarios/dependencias de build
+target/
+.mvn/
+
+# Coleccion Postman: contiene la contrasena demo publica a proposito (ver hallazgo H-01)
+docs/postman/
+
+# Evidencia generada por el propio escaner (evita que se reescanee a si misma)
+docs/qa/evidence/
+
+# Herramientas locales del IDE
+.github/modernize/
+
+# Script SQL heredado del DBA: no lo ejecuta Flyway; se revisa a mano (hallazgo H-09)
+db/script.sql
+
+# Salida temporal del workflow de CI
+.semgrep-out/
