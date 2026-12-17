@@ -258,7 +258,9 @@ class StayPriceCalculatorTests {
                 Duration.ofHours(3),
                 new BigDecimal(shiftPrice),
                 new BigDecimal(overtimeHourlyRate),
-                new BigDecimal(surchargeRate)
+                new BigDecimal(surchargeRate),
+                Duration.ofMinutes(10),
+                Duration.ofMinutes(15)
         );
     }
 }

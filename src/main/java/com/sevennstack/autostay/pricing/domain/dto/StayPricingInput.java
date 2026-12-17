@@ -12,6 +12,8 @@ import java.time.LocalDateTime;
  * @param shiftPrice configured base price for the shift
  * @param overtimeHourlyRate configured overtime price per hour
  * @param surchargeRate surcharge percentage as a fractional multiplier
+ * @param gracePeriod configured grace period before overtime is charged
+ * @param overtimeInterval configured duration of each overtime interval
  */
 public record StayPricingInput(
         LocalDateTime checkIn,
@@ -19,7 +21,9 @@ public record StayPricingInput(
         Duration shiftDuration,
         BigDecimal shiftPrice,
         BigDecimal overtimeHourlyRate,
-        BigDecimal surchargeRate
+        BigDecimal surchargeRate,
+        Duration gracePeriod,
+        Duration overtimeInterval
 ) {
     /** Validates the stay details and configured pricing values. */
     public StayPricingInput {
@@ -42,6 +46,12 @@ public record StayPricingInput(
         if (surchargeRate == null) {
             throw new NullPointerException("surchargeRate must not be null");
         }
+        if (gracePeriod == null) {
+            throw new NullPointerException("gracePeriod must not be null");
+        }
+        if (overtimeInterval == null) {
+            throw new NullPointerException("overtimeInterval must not be null");
+        }
 
         // Reject invalid time ranges and non-positive shift durations.
         if (checkOut.isBefore(checkIn)) {
@@ -50,6 +60,12 @@ public record StayPricingInput(
 
         if (shiftDuration.isZero() || shiftDuration.isNegative()) {
             throw new IllegalArgumentException("shiftDuration must be positive");
+        }
+        if (overtimeInterval.isZero() || overtimeInterval.isNegative()) {
+            throw new IllegalArgumentException("overtimeInterval must be positive");
+        }
+        if (gracePeriod.isNegative()) {
+            throw new IllegalArgumentException("gracePeriod must not be negative");
         }
 
         // Prices and surcharges cannot be negative.

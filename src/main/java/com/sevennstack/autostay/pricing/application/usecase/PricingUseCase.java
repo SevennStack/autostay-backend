@@ -18,6 +18,7 @@ import com.sevennstack.autostay.shared.domain.enums.Role;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
 import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
+import com.sevennstack.autostay.shared.domain.service.SystemConfigurationReader;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -35,12 +36,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class PricingUseCase {
     private static final BigDecimal MAX_PERCENTAGE = BigDecimal.valueOf(100);
+    private static final String GRACE_PERIOD_MINUTES_KEY = "pricing_grace_period_minutes";
+    private static final String OVERTIME_INTERVAL_MINUTES_KEY = "pricing_overtime_interval_minutes";
 
     private final PricingRepository pricingRepository;
     private final RoomTypeRepository roomTypeRepository;
     private final StayPriceCalculator calculator;
     private final Clock clock;
     private final RateCatalogRepository rateCatalogRepository;
+    private final SystemConfigurationReader configurationReader;
 
     /** Creates the pricing use case with its required ports and clock.
      *
@@ -49,14 +53,17 @@ public class PricingUseCase {
      * @param calculator stay price calculation contract
      * @param clock source of the current date
      * @param rateCatalogRepository paginated rate catalog access
+     * @param configurationReader validated global configuration access
      */
     public PricingUseCase(PricingRepository pricingRepository, RoomTypeRepository roomTypeRepository,
-            StayPriceCalculator calculator, Clock clock, RateCatalogRepository rateCatalogRepository) {
+            StayPriceCalculator calculator, Clock clock, RateCatalogRepository rateCatalogRepository,
+            SystemConfigurationReader configurationReader) {
         this.pricingRepository = pricingRepository;
         this.roomTypeRepository = roomTypeRepository;
         this.calculator = calculator;
         this.clock = clock;
         this.rateCatalogRepository = rateCatalogRepository;
+        this.configurationReader = configurationReader;
     }
 
     /** Quotes the price for a stay using the configuration effective at check-in.
@@ -97,11 +104,15 @@ public class PricingUseCase {
         }
         StayPricingConfiguration configuration = configurationResult.get();
         BigDecimal surchargeRate = configuration.surchargePercentage().movePointLeft(2);
+        Duration gracePeriod = Duration.ofMinutes(
+                configurationReader.requirePositiveInteger(GRACE_PERIOD_MINUTES_KEY));
+        Duration overtimeInterval = Duration.ofMinutes(
+                configurationReader.requirePositiveInteger(OVERTIME_INTERVAL_MINUTES_KEY));
 
         // Pass resolved values to the pricing contract for calculation.
         StayPricingInput input = new StayPricingInput(checkIn, checkOut, resolveDuration(configuration, checkIn),
-                configuration.shiftPrice(), configuration.overtimeHourlyRate(),
-                surchargeRate);
+                configuration.shiftPrice(), configuration.overtimeHourlyRate(), surchargeRate,
+                gracePeriod, overtimeInterval);
         return calculator.calculate(input);
     }
 

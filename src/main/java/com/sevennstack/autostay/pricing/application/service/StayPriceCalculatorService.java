@@ -15,8 +15,6 @@ import org.springframework.stereotype.Service;
 public class StayPriceCalculatorService implements StayPriceCalculator {
     private static final int CURRENCY_SCALE = 2;
     private static final BigDecimal SECONDS_PER_HOUR = BigDecimal.valueOf(3600);
-    private static final Duration GRACE_PERIOD = Duration.ofMinutes(10);
-    private static final Duration OVERTIME_INTERVAL = Duration.ofMinutes(15);
 
     /** Applies the configured surcharge and calculates the final stay price.
      *
@@ -36,7 +34,8 @@ public class StayPriceCalculatorService implements StayPriceCalculator {
 
         // Calculate overtime separately before adding it to the shift price.
         long overtimeIntervals = calculateOvertimeIntervals(input);
-        BigDecimal overtimeCharge = calculateOvertimeCharge(overtimeHourlyRate, overtimeIntervals);
+        BigDecimal overtimeCharge = calculateOvertimeCharge(
+                overtimeHourlyRate, overtimeIntervals, input.overtimeInterval());
         BigDecimal roundedOvertimeHourlyRate = overtimeHourlyRate.setScale(CURRENCY_SCALE, RoundingMode.HALF_UP);
         BigDecimal totalPrice = shiftPrice.add(overtimeCharge);
 
@@ -52,13 +51,13 @@ public class StayPriceCalculatorService implements StayPriceCalculator {
 
     /** Counts billable overtime intervals after the grace period.
      *
-     * @param input stay details and configured shift duration
-     * @return number of 15-minute intervals to charge
+     * @param input stay details and configured pricing durations
+     * @return number of configured overtime intervals to charge
      */
     private long calculateOvertimeIntervals(StayPricingInput input) {
         LocalDateTime checkIn = input.checkIn();
         LocalDateTime shiftEnd = checkIn.plus(input.shiftDuration());
-        LocalDateTime gracePeriodEnd = shiftEnd.plus(GRACE_PERIOD);
+        LocalDateTime gracePeriodEnd = shiftEnd.plus(input.gracePeriod());
         LocalDateTime checkOut = input.checkOut();
         if (!checkOut.isAfter(gracePeriodEnd)) {
             return 0;
@@ -66,8 +65,8 @@ public class StayPriceCalculatorService implements StayPriceCalculator {
 
         // Round any overtime duration up to the next billing interval.
         Duration overtime = Duration.between(shiftEnd, checkOut);
-        long intervals = overtime.dividedBy(OVERTIME_INTERVAL);
-        Duration coveredOvertime = OVERTIME_INTERVAL.multipliedBy(intervals);
+        long intervals = overtime.dividedBy(input.overtimeInterval());
+        Duration coveredOvertime = input.overtimeInterval().multipliedBy(intervals);
         if (coveredOvertime.compareTo(overtime) < 0) {
             intervals++;
         }
@@ -78,15 +77,17 @@ public class StayPriceCalculatorService implements StayPriceCalculator {
      *
      * @param overtimeHourlyRate hourly rate after any surcharge
      * @param overtimeIntervals number of billable intervals
+     * @param overtimeInterval configured duration of each interval
      * @return rounded overtime charge
      */
-    private BigDecimal calculateOvertimeCharge(BigDecimal overtimeHourlyRate, long overtimeIntervals) {
+    private BigDecimal calculateOvertimeCharge(
+            BigDecimal overtimeHourlyRate, long overtimeIntervals, Duration overtimeInterval) {
         if (overtimeIntervals == 0) {
             return BigDecimal.ZERO.setScale(CURRENCY_SCALE);
         }
 
         // Convert each interval to its proportional hourly charge.
-        BigDecimal overtimeSeconds = BigDecimal.valueOf(OVERTIME_INTERVAL.getSeconds())
+        BigDecimal overtimeSeconds = BigDecimal.valueOf(overtimeInterval.getSeconds())
                 .multiply(BigDecimal.valueOf(overtimeIntervals));
         BigDecimal overtimeAmount = overtimeHourlyRate.multiply(overtimeSeconds);
         return overtimeAmount.divide(SECONDS_PER_HOUR, CURRENCY_SCALE, RoundingMode.HALF_UP);
