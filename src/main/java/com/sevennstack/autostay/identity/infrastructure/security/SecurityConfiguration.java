@@ -1,6 +1,7 @@
 package com.sevennstack.autostay.identity.infrastructure.security;
 
 import com.sevennstack.autostay.identity.application.usecase.AuthenticationUseCase;
+import jakarta.servlet.DispatcherType;
 import java.util.Arrays;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,12 +35,16 @@ public class SecurityConfiguration {
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> {
+                    // The initial REQUEST is authenticated normally. Async completion must not restart
+                    // authentication after SSE has already sent its session-ended event and closed.
+                    auth.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll();
                     if (environment.acceptsProfiles(Profiles.of("local"))) {
                         auth.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                     }
                     auth.requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                             .requestMatchers("/api/admin/**").hasRole("ADMINISTRATOR")
+                            .requestMatchers(HttpMethod.GET, "/api/rooms/events").hasAnyRole("MANAGER", "RECEPTIONIST")
                             .requestMatchers(HttpMethod.GET, "/api/rooms", "/api/branches", "/api/room-types")
                                 .hasAnyRole("ADMINISTRATOR", "MANAGER", "RECEPTIONIST")
                             .anyRequest().authenticated();

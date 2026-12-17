@@ -1,9 +1,8 @@
 package com.sevennstack.autostay.rooms.infrastructure.http.controller;
 
-import com.sevennstack.autostay.rooms.application.usecase.RoomsUseCase;
-import com.sevennstack.autostay.rooms.infrastructure.http.dto.BoardRoomResponse;
+import com.sevennstack.autostay.rooms.application.usecase.RoomBoardUseCase;
+import com.sevennstack.autostay.rooms.infrastructure.http.dto.BoardPageResponse;
 import com.sevennstack.autostay.rooms.infrastructure.http.dto.RoomListRequest;
-import com.sevennstack.autostay.shared.infrastructure.http.dto.PageResponse;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
 import io.swagger.v3.oas.annotations.Operation;
@@ -37,21 +36,21 @@ import org.springframework.web.bind.annotation.RestController;
                 content = @Content(schema = @Schema(implementation = ApiError.class)))
 })
 public class RoomsController {
-    private final RoomsUseCase roomsUseCase;
+    private final RoomBoardUseCase roomBoardUseCase;
 
-    public RoomsController(RoomsUseCase roomsUseCase) {
-        this.roomsUseCase = roomsUseCase;
+    public RoomsController(RoomBoardUseCase roomBoardUseCase) {
+        this.roomBoardUseCase = roomBoardUseCase;
     }
 
     @GetMapping("/api/rooms")
     @ApiResponse(responseCode = "200", description = "Filtered page of active board rooms", useReturnTypeSchema = true)
     @Operation(operationId = "listBoardRooms", summary = "Search and paginate active rooms and their operational state",
-            description = "Returns content and pagination metadata, not a plain array. Defaults: page=0, size=20, sort=number, direction=ASC; maximum size=100. The same filters as administration apply, but active=false is invalid. Filters combine with AND; q matches number OR garage. Defaults to the actor's branch. Receptionists can only query their own branch; managers and administrators can select another branch. Timestamps are UTC. Stay, reservation and housekeeper remain null until their modules are integrated.")
-    public ResponseEntity<PageResponse<BoardRoomResponse>> board(
+            description = "Returns content, pagination, branchId, serverTime and configured shiftAlertMinutes. Defaults: page=0, size=20, sort=number, direction=ASC; maximum size=100. The same filters as administration apply, but active=false is invalid. Filters combine with AND; q matches number OR garage. Defaults to the actor's branch. Receptionists can only query their own branch; managers and administrators can select another branch. Includes active stay countdown/alert, pending reservation and open cleaning task; no guest identifiers. Reception and management may subscribe to /api/rooms/events and refetch this page on board-ready/board-changed.")
+    public ResponseEntity<BoardPageResponse> board(
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
             @Valid @ModelAttribute @ParameterObject RoomListRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
-                PageResponse.from(roomsUseCase.list(actor, request.toQuery(), false).map(BoardRoomResponse::from)));
+                BoardPageResponse.from(roomBoardUseCase.list(actor, request.toQuery())));
     }
 
 }
