@@ -21,6 +21,7 @@ Open the collection's **Variables** tab and set local values:
 | `baseUrl` | `http://localhost:8080` |
 | `username` | `admin` |
 | `password` | `admin1234` |
+| `newPassword` | Set only in local values before the manual own-password request; leave empty for other flows |
 | `accessToken` | Leave empty; successful login fills it |
 | `branchId` | Existing branch ID (demo: `1`) |
 | `productId` | Existing active product ID for inventory; fill locally before running the inventory folder |
@@ -125,6 +126,10 @@ The new housekeeping folders require separate housekeeper/branch-manager logins.
 Choose `cleaningTaskId`, `housekeeperId`, `faultReportId` and `roomId` from the corresponding authorized lists. All lists return `content` plus pagination metadata. Start requires an assigned task; completion requires a started task owned by the current housekeeper. Run requests in the relevant lifecycle order, rather than replaying terminal actions blindly. Manager reassignment targets only an active housekeeper of the same branch.
 
 Always inspect actual `roomStatus`: a resolved repair does not skip unfinished cleaning, and completed cleaning does not bypass an unresolved fault. The existing administrator maintenance closure also reconciles those records. See [Cleaning and Maintenance](housekeeping.md) for exact payloads, differences from the proposed frontend array contract, scope, concurrency, V24 recovery and verification.
+
+## Own password change — all roles
+
+The manual own-password request uses `/api/auth/password` with the local `password` and `newPassword` values. Success returns 204, keeps the current token and revokes other sessions. Update the local login password afterward. Wrong current passwords increment the existing lockout counter; malformed or invalid new-password requests do not. The complete policy, error codes and UTF-8 limit are in [Own Password Change](password-change.md).
 
 ## Troubleshooting
 

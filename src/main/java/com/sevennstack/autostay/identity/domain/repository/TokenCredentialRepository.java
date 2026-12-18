@@ -11,4 +11,5 @@ public interface TokenCredentialRepository {
     void updateActivity(long id, Instant now, Instant expiresAt);
     void revoke(String tokenHash, Instant now);
     void revokeAllForUser(int userId, Instant now);
+    void revokeOtherForUser(int userId, long preservedCredentialId, Instant now);
 }

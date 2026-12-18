@@ -5,6 +5,7 @@ import com.sevennstack.autostay.identity.application.usecase.AuthenticationUseCa
 import com.sevennstack.autostay.identity.infrastructure.http.dto.ActivityResponse;
 import com.sevennstack.autostay.identity.infrastructure.http.dto.LoginRequest;
 import com.sevennstack.autostay.identity.infrastructure.http.dto.LoginResponse;
+import com.sevennstack.autostay.identity.infrastructure.http.dto.ChangePasswordRequest;
 import com.sevennstack.autostay.identity.infrastructure.http.dto.UserResponse;
 import com.sevennstack.autostay.identity.infrastructure.security.BearerTokenAuthenticationFilter;
 import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
@@ -30,7 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/auth")
-@Tag(name = "Authentication", description = "Login, current user, activity renewal, and logout.")
+@Tag(name = "Authentication", description = "Login, current user, activity renewal, own password change, and logout.")
 public class AuthenticationController {
     private final AuthenticationUseCase authentication;
 
@@ -82,6 +83,24 @@ public class AuthenticationController {
             @Parameter(hidden = true) @RequestHeader(HttpHeaders.AUTHORIZATION) String header) {
         var expiresAt = authentication.registerActivity(BearerTokenAuthenticationFilter.extractToken(header));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ActivityResponse(expiresAt));
+    }
+
+    @PostMapping("/password")
+    @Operation(operationId = "changeOwnPassword", summary = "Change the authenticated account's own password",
+            description = "Available to every authenticated role. Verifies currentPassword and stores a newly salted BCrypt hash. Revokes other sessions atomically, preserves the current token and its existing idle deadline, and resets failed attempts on success. Wrong current passwords count toward the same configured account lock as login. No user ID or role is accepted in the request.")
+    @SecurityRequirement(name = "bearerAuth")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Password changed; other sessions revoked", content = @Content),
+            @ApiResponse(responseCode = "400", description = "invalid_current_password, password_too_short, password_unchanged or invalid_request (null/blank/over-72-byte password)",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "401", description = "Missing, invalid, expired or revoked token, or unavailable account",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ApiError.class)))
+    })
+    public ResponseEntity<Void> password(
+            @Parameter(hidden = true) @RequestHeader(HttpHeaders.AUTHORIZATION) String header,
+            @Valid @RequestBody ChangePasswordRequest request) {
+        authentication.changePassword(BearerTokenAuthenticationFilter.extractToken(header), request.currentPassword(), request.newPassword());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @PostMapping("/logout")

@@ -14,6 +14,7 @@
     { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
     { "key": "username", "value": "admin", "type": "string" },
     { "key": "password", "value": "admin1234", "type": "string" },
+    { "key": "newPassword", "value": "", "type": "string" },
     { "key": "accessToken", "value": "", "type": "string" },
     { "key": "branchId", "value": "1", "type": "string" },
     { "key": "productId", "value": "", "type": "string" },
@@ -313,6 +314,14 @@
           }
         }
       ]
+    },
+    {
+      "name": "Own password change - all roles (manual request)",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/password",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"currentPassword\":\"{{password}}\",\"newPassword\":\"{{newPassword}}\"}", "options": { "raw": { "language": "json" } } }
+      }
     },
     {
       "name": "04 - Logout",
