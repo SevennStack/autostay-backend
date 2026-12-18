@@ -5,6 +5,7 @@ import com.sevennstack.autostay.pricing.application.model.RoomTypePricingConfigu
 import com.sevennstack.autostay.pricing.domain.dto.PricingChanges;
 import com.sevennstack.autostay.pricing.domain.dto.PricingOvertimeRate;
 import com.sevennstack.autostay.pricing.domain.dto.PricingRate;
+import com.sevennstack.autostay.pricing.domain.dto.PricingStayShift;
 import com.sevennstack.autostay.pricing.domain.dto.RateCatalogEntry;
 import com.sevennstack.autostay.pricing.domain.dto.RateCatalogQuery;
 import com.sevennstack.autostay.pricing.domain.dto.StayPriceBreakdown;
@@ -150,6 +151,17 @@ public class PricingUseCase {
         Duration shiftDuration = resolveDuration(configuration, checkIn);
         return new StayCheckInConfiguration(configuration.rateId(), configuration.overtimeRateId(),
                 configuration.surchargePercentage(), checkIn.plus(shiftDuration));
+    }
+
+    /** Returns the configured stay shifts to authorized operational roles.
+     *
+     * @param actor authenticated user requesting the catalog
+     * @return configured stay shifts
+     */
+    @Transactional(readOnly = true)
+    public List<PricingStayShift> getStayShifts(AuthenticatedUser actor) {
+        requirePricingReader(actor);
+        return pricingRepository.findShifts();
     }
 
     /** Returns current pricing configuration for an administrator.
