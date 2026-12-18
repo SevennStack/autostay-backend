@@ -22,12 +22,15 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class DbReservationRepository implements ReservationRepository {
     private static final String SELECT_DETAILS = """
-            SELECT r.id, rm.branch_id, r.room_id, rm.number AS room_number, r.customer_id,
+            SELECT r.id, rm.branch_id, r.room_id, rm.number AS room_number, rt.name AS room_type,
+                r.customer_id, c.license_plate, c.anonymous_code,
                 r.stay_shift_id, ss.code AS stay_shift_code, r.user_id, r.created_at,
                 r.expected_arrival_at, r.estimated_amount, r.deposit_percentage, r.deposit_amount,
                 r.status, r.deposit_retained, r.closed_at
             FROM reservation r
             JOIN room rm ON rm.id = r.room_id
+            JOIN room_type rt ON rt.id = rm.room_type_id
+            JOIN customer c ON c.id = r.customer_id
             JOIN stay_shift ss ON ss.id = r.stay_shift_id
             """;
 
@@ -37,12 +40,13 @@ public class DbReservationRepository implements ReservationRepository {
         public ReservationDetails mapRow(ResultSet row, int rowNumber) throws SQLException {
             Timestamp closedAt = row.getTimestamp("closed_at");
             return new ReservationDetails(row.getInt("id"), row.getInt("branch_id"),
-                    row.getInt("room_id"), row.getString("room_number"), row.getInt("customer_id"),
+                    row.getInt("room_id"), row.getString("room_number"), row.getString("room_type"),
+                    row.getInt("customer_id"), row.getString("license_plate"), row.getString("anonymous_code"),
                     row.getInt("stay_shift_id"), row.getString("stay_shift_code"), row.getInt("user_id"),
                     row.getTimestamp("created_at").toInstant(), row.getTimestamp("expected_arrival_at").toInstant(),
                     row.getBigDecimal("estimated_amount"), row.getBigDecimal("deposit_percentage"),
                     row.getBigDecimal("deposit_amount"), ReservationStatus.valueOf(row.getString("status")),
-                    row.getBoolean("deposit_retained"), closedAt == null ? null : closedAt.toInstant());
+                    row.getBoolean("deposit_retained"), closedAt == null ? null : closedAt.toInstant(), null);
         }
     };
 

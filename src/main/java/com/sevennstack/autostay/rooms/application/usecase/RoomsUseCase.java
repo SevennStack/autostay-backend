@@ -14,6 +14,7 @@ import com.sevennstack.autostay.rooms.domain.repository.BranchRepository;
 import com.sevennstack.autostay.rooms.domain.repository.RoomTypeRepository;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.shared.domain.enums.Role;
+import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -190,6 +191,30 @@ public class RoomsUseCase {
         room.reserve(clock.instant());
         roomRepository.save(room);
         roomRepository.recordStatusChange(room, previousStatus, actor.userId());
+        return result(room);
+    }
+
+    /** Reads an available room for a reservation quote without changing its state.
+     *
+     * @param actor authenticated receptionist requesting the quote
+     * @param id room identifier
+     * @return room and room type in the actor's branch
+     */
+    @Transactional(readOnly = true)
+    public RoomResult getAvailableForReservationQuote(AuthenticatedUser actor, int id) {
+        if (actor == null || actor.role() != Role.RECEPTIONIST) {
+            throw new ForbiddenException();
+        }
+        if (id <= 0) {
+            throw new InvalidRequestException();
+        }
+
+        // Check branch and availability without locking or reserving the room.
+        Room room = find(id, false);
+        resolveBranch(actor, room.getBranchId());
+        if (!room.isActive() || room.getStatus() != RoomStatus.AVAILABLE) {
+            throw new ConflictException("room_not_available");
+        }
         return result(room);
     }
 

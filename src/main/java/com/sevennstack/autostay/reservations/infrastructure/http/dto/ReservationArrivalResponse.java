@@ -1,6 +1,7 @@
 package com.sevennstack.autostay.reservations.infrastructure.http.dto;
 
 import com.sevennstack.autostay.reservations.application.model.ReservationArrivalResult;
+import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckInResponse;
 
 /** Defines the result of fulfilling a reservation as a linked active stay.
@@ -12,10 +13,11 @@ public record ReservationArrivalResponse(ReservationResponse reservation, CheckI
     /** Converts a reservation arrival result into its HTTP representation.
      *
      * @param result fulfilled reservation and stay
+     * @param actor authenticated response recipient
      * @return response payload
      */
-    public static ReservationArrivalResponse from(ReservationArrivalResult result) {
-        return new ReservationArrivalResponse(ReservationResponse.from(result.reservation()),
+    public static ReservationArrivalResponse from(ReservationArrivalResult result, AuthenticatedUser actor) {
+        return new ReservationArrivalResponse(ReservationResponse.from(result.reservation(), actor),
                 CheckInResponse.from(result.stay()));
     }
 }

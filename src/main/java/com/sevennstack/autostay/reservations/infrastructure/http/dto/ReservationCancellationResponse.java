@@ -2,6 +2,7 @@ package com.sevennstack.autostay.reservations.infrastructure.http.dto;
 
 import com.sevennstack.autostay.billing.domain.dto.RefundDetails;
 import com.sevennstack.autostay.reservations.application.model.ReservationCancellationResult;
+import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -18,9 +19,11 @@ public record ReservationCancellationResponse(ReservationResponse reservation, B
     /** Converts a cancellation result into its HTTP representation.
      *
      * @param result cancelled reservation and optional refund result
+     * @param actor authenticated response recipient
      * @return response payload
      */
-    public static ReservationCancellationResponse from(ReservationCancellationResult result) {
+    public static ReservationCancellationResponse from(ReservationCancellationResult result,
+            AuthenticatedUser actor) {
         List<RefundMovementResponse> refunds = new ArrayList<>();
         BigDecimal refundedAmount = BigDecimal.ZERO.setScale(2);
         if (result.refund() != null) {
@@ -29,7 +32,7 @@ public record ReservationCancellationResponse(ReservationResponse reservation, B
                 refunds.add(RefundMovementResponse.from(refund));
             }
         }
-        return new ReservationCancellationResponse(ReservationResponse.from(result.reservation()),
+        return new ReservationCancellationResponse(ReservationResponse.from(result.reservation(), actor),
                 refundedAmount, List.copyOf(refunds));
     }
 
