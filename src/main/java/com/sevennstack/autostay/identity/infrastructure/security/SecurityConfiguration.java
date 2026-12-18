@@ -51,6 +51,8 @@ public class SecurityConfiguration {
                             .requestMatchers(HttpMethod.POST, "/api/stays/*/check-out").hasRole("RECEPTIONIST")
                             .requestMatchers("/api/kitchen/**").hasRole("KITCHEN")
                             .requestMatchers(HttpMethod.GET, "/api/rooms/events").hasAnyRole("MANAGER", "RECEPTIONIST")
+                            .requestMatchers(HttpMethod.GET, "/api/payment-methods")
+                                .hasAnyRole("ADMINISTRATOR", "MANAGER", "RECEPTIONIST")
                             .requestMatchers(HttpMethod.GET, "/api/rooms", "/api/branches", "/api/room-types")
                                 .hasAnyRole("ADMINISTRATOR", "MANAGER", "RECEPTIONIST")
                             .anyRequest().authenticated();

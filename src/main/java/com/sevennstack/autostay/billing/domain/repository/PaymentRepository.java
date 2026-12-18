@@ -53,6 +53,12 @@ public interface PaymentRepository {
      */
     Optional<PaymentMethodDetails> findPaymentMethod(String code);
 
+    /** Lists configured payment methods for the checkout selector.
+     *
+     * @return configured methods ordered by identifier
+     */
+    List<PaymentMethodDetails> findPaymentMethods();
+
     /** Inserts a payment and returns its persisted details.
      *
      * @param draft validated payment values
