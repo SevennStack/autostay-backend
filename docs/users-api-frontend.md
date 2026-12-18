@@ -23,10 +23,11 @@ Los filtros se envían como **query params** en el GET, no como JSON. Todos son 
 | `username` | Username exacto, distinguiendo mayúsculas; 4–20 letras ASCII o números | Todos |
 | `role` | `Administrador`, `Gerente`, `Recepcionista`, `Camarera`, `Cocina` | Todos |
 | `branchId` | Entero positivo; sucursal exacta | Todas, incluidas cuentas sin sucursal |
+| `staffShiftId` | Entero positivo; turno de personal exacto | Todos, incluidas cuentas sin turno |
 | `active` | `true` o `false` | Activos e inactivos |
 | `page` | Entero desde `0` | `0` |
 | `size` | Entre `1` y `100` | `20` |
-| `sort` | `id`, `fullName`, `username`, `role`, `branchId`, `active`, `createdAt` | `username` |
+| `sort` | `id`, `fullName`, `username`, `role`, `branchId`, `staffShiftId`, `active`, `createdAt` | `username` |
 | `direction` | `ASC` o `DESC` | `ASC` |
 
 ```http
@@ -64,6 +65,7 @@ Respuesta **200**:
       "username": "analopez",
       "role": "Recepcionista",
       "branchId": 1,
+      "staffShiftId": 1,
       "active": true,
       "createdAt": "2026-12-14T12:00:00Z"
     }
@@ -103,7 +105,8 @@ POST /api/admin/users
   "username": "analopez",
   "password": "ClaveDemo123",
   "role": "Recepcionista",
-  "branchId": 1
+  "branchId": 1,
+  "staffShiftId": 1
 }
 ```
 
@@ -114,6 +117,7 @@ Devuelve **201** y el usuario creado con `active=true`; `Location` apunta a su c
 - `password`: obligatorio, mínimo 8 caracteres, no puede estar en blanco y máximo **72 bytes UTF-8**. Caracteres con tilde pueden ocupar más de un byte. El servidor guarda BCrypt y nunca devuelve la contraseña ni el hash.
 - `role`: obligatorio y escrito exactamente como en la tabla de filtros; no enviar `ADMINISTRATOR` ni otros códigos internos.
 - `branchId`: opcional, admite `null`; cuando se envía debe identificar una sucursal existente. Para asignar acceso operativo por sucursal, seleccionar la correspondiente. Obtener opciones desde el listado paginado `GET /api/branches`.
+- `staffShiftId`: opcional, admite `null`; cuando se envía debe identificar un turno de personal existente y el rol debe ser `Recepcionista`, `Camarera` o `Cocina` (con `Administrador` o `Gerente` devuelve 400). Obtener opciones desde `GET /api/admin/staff-shifts` (ver `staff-shifts-api-frontend.md`).
 
 ## Editar
 
@@ -126,15 +130,16 @@ PUT /api/admin/users/8
   "fullName": "Ana María López",
   "username": "analopez",
   "role": "Recepcionista",
-  "branchId": 2
+  "branchId": 2,
+  "staffShiftId": 3
 }
 ```
 
-Devuelve **200** y el usuario actualizado. `fullName`, `username` y `role` son obligatorios. `branchId` omitido o `null` **quita la sucursal**; para conservarla, enviar el ID actual.
+Devuelve **200** y el usuario actualizado. `fullName`, `username` y `role` son obligatorios. `branchId` omitido o `null` **quita la sucursal**; para conservarla, enviar el ID actual. Lo mismo con `staffShiftId`: omitido o `null` **quita el turno**.
 
 Para reemplazar la contraseña, incluir también `"password": "NuevaClave123"`. Si se omite o se envía `null`, se conserva la actual; no enviar una cadena vacía. Reemplazarla limpia los intentos fallidos y el bloqueo temporal de acceso.
 
-Cambiar username, contraseña, rol o sucursal **revoca todas las sesiones del usuario afectado**. Cambiar solamente el nombre no las revoca. Si el administrador modifica su propio username/contraseña/sucursal, la operación devuelve 200, pero debe iniciar sesión nuevamente para las peticiones siguientes. No puede cambiar su propio rol.
+Cambiar username, contraseña, rol o sucursal **revoca todas las sesiones del usuario afectado**. Cambiar solamente el nombre o el turno no las revoca. Si el administrador modifica su propio username/contraseña/sucursal, la operación devuelve 200, pero debe iniciar sesión nuevamente para las peticiones siguientes. No puede cambiar su propio rol.
 
 ## Activar, desactivar y eliminar
 
@@ -169,6 +174,7 @@ Formato uniforme:
 | 403 | `forbidden` | El rol no es Administrador |
 | 404 | `user_not_found` | ID de usuario inexistente |
 | 404 | `branch_not_found` | Sucursal inexistente en creación/edición |
+| 404 | `staff_shift_not_found` | Turno de personal inexistente en creación/edición |
 | 409 | `username_taken` | Username ya utilizado |
 | 409 | `cannot_deactivate_self` | Intento de desactivar/eliminar la propia cuenta |
 | 409 | `cannot_change_own_role` | Intento de cambiar el propio rol |

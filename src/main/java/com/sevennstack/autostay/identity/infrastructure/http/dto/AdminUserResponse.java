@@ -6,9 +6,9 @@ import java.time.Instant;
 
 public record AdminUserResponse(int id, String fullName, String username,
         @Schema(allowableValues = {"Administrador", "Gerente", "Recepcionista", "Camarera", "Cocina"}) String role,
-        Integer branchId, boolean active, Instant createdAt) {
+        Integer branchId, Integer staffShiftId, boolean active, Instant createdAt) {
     public static AdminUserResponse from(UserResult user) {
         return new AdminUserResponse(user.id(), user.fullName(), user.username(), user.role().getName(),
-                user.branchId(), user.active(), user.createdAt());
+                user.branchId(), user.staffShiftId(), user.active(), user.createdAt());
     }
 }

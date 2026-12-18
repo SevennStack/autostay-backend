@@ -65,7 +65,8 @@ class SystemConfigurationRulesUpgradeTests {
 
                 var upgraded = flyway(postgres, "latest").migrate();
                 assertThat(upgraded.success).isTrue();
-                assertThat(upgraded.migrationsExecuted).as("one migration takes V25 to the latest").isEqualTo(1);
+                assertThat(upgraded.migrations).extracting(migration -> migration.version)
+                        .as("V26 runs on a V25 database").contains("26");
 
                 // Existing values and the hand-made setting are untouched.
                 assertThat(scalar(connection,

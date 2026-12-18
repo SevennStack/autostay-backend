@@ -18,16 +18,18 @@ public class User {
     private String passwordHash;
     private Role role;
     private Integer branchId;
+    private Integer staffShiftId;
     private boolean active;
     private int failedAttempts;
     private Instant lockedUntil;
     private Instant createdAt;
 
-    public void updateProfile(String fullName, String username, Role role, Integer branchId) {
+    public void updateProfile(String fullName, String username, Role role, Integer branchId, Integer staffShiftId) {
         this.fullName = fullName;
         this.username = username;
         this.role = role;
         this.branchId = branchId;
+        this.staffShiftId = staffShiftId;
     }
 
     public void changePassword(String passwordHash) {

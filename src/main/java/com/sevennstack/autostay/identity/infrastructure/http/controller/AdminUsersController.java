@@ -44,7 +44,7 @@ import org.springframework.web.bind.annotation.RestController;
         @ApiResponse(responseCode = "400", description = "invalid_request", content = @Content(schema = @Schema(implementation = ApiError.class))),
         @ApiResponse(responseCode = "401", description = "unauthorized", content = @Content(schema = @Schema(implementation = ApiError.class))),
         @ApiResponse(responseCode = "403", description = "forbidden: administrator required", content = @Content(schema = @Schema(implementation = ApiError.class))),
-        @ApiResponse(responseCode = "404", description = "user_not_found or branch_not_found", content = @Content(schema = @Schema(implementation = ApiError.class))),
+        @ApiResponse(responseCode = "404", description = "user_not_found, branch_not_found or staff_shift_not_found", content = @Content(schema = @Schema(implementation = ApiError.class))),
         @ApiResponse(responseCode = "409", description = "username_taken, cannot_deactivate_self or cannot_change_own_role", content = @Content(schema = @Schema(implementation = ApiError.class)))
 })
 public class AdminUsersController {
@@ -75,26 +75,26 @@ public class AdminUsersController {
 
     @PostMapping
     @Operation(operationId = "createUser", summary = "Create an active user",
-            description = "Password is BCrypt hashed. Username is case-sensitive, alphanumeric, 4–20 characters. Role uses its Spanish name. Branch may be null or an existing ID.")
+            description = "Password is BCrypt hashed. Username is case-sensitive, alphanumeric, 4–20 characters. Role uses its Spanish name. Branch may be null or an existing ID. Staff shift may be null or an existing ID, and only Recepcionista, Camarera and Cocina can have one.")
     @ApiResponse(responseCode = "201", description = "User created", content = @Content(schema = @Schema(implementation = AdminUserResponse.class)))
     public ResponseEntity<AdminUserResponse> create(
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
             @Valid @RequestBody CreateUserRequest request) {
         var user = userManagementUseCase.create(actor, request.fullName(), request.username(), request.password(),
-                Role.fromName(request.role()), request.branchId());
+                Role.fromName(request.role()), request.branchId(), request.staffShiftId());
         return ResponseEntity.created(URI.create("/api/admin/users/" + user.id()))
                 .cacheControl(CacheControl.noStore()).body(AdminUserResponse.from(user));
     }
 
     @PutMapping("/{id}")
     @Operation(operationId = "updateUser", summary = "Update a user's profile and optionally replace the password",
-            description = "fullName, username and role are required. Null/omitted branchId clears the branch. Null/omitted password keeps it unchanged. Username, role, branch or password changes revoke all target sessions; password replacement also clears login failures/lock. Administrators cannot change their own role.")
+            description = "fullName, username and role are required. Null/omitted branchId clears the branch and null/omitted staffShiftId clears the staff shift. Null/omitted password keeps it unchanged. Username, role, branch or password changes revoke all target sessions; password replacement also clears login failures/lock. Administrators cannot change their own role.")
     @ApiResponse(responseCode = "200", description = "Updated profile", useReturnTypeSchema = true)
     public ResponseEntity<AdminUserResponse> update(
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor, @PathVariable @Positive int id,
             @Valid @RequestBody UpdateUserRequest request) {
         var user = userManagementUseCase.update(actor, id, request.fullName(), request.username(),
-                Role.fromName(request.role()), request.branchId(), request.password());
+                Role.fromName(request.role()), request.branchId(), request.staffShiftId(), request.password());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(AdminUserResponse.from(user));
     }
 

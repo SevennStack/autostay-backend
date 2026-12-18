@@ -42,10 +42,13 @@ public class SecurityConfiguration {
                         auth.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                     }
-                    auth.requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                    // The WebSocket handshake carries no bearer header; the channel authenticates its first message.
+                    auth.requestMatchers(HttpMethod.GET, "/ws/housekeeping").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                             .requestMatchers("/api/admin/**").hasRole("ADMINISTRATOR")
                             .requestMatchers(HttpMethod.GET, "/api/catalog/products")
                                 .hasAnyRole("ADMINISTRATOR", "RECEPTIONIST", "KITCHEN")
+                            .requestMatchers(HttpMethod.GET, "/api/orders").hasAnyRole("RECEPTIONIST", "KITCHEN")
                             .requestMatchers(HttpMethod.POST, "/api/orders").hasRole("RECEPTIONIST")
                             .requestMatchers("/api/orders/**", "/api/stays/*/orders").hasRole("RECEPTIONIST")
                             .requestMatchers(HttpMethod.POST, "/api/stays/*/check-out").hasRole("RECEPTIONIST")

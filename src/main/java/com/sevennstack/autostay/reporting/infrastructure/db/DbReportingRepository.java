@@ -16,7 +16,7 @@ public class DbReportingRepository {
         return new MapSqlParameterSource().addValue("branchId", f.branchId()).addValue("from", f.start())
                 .addValue("to", f.end().plusDays(1));
     }
-    private String branch() { return " AND (:branchId IS NULL OR r.branch_id = :branchId)"; }
+    private String branch() { return " AND (CAST(:branchId AS INTEGER) IS NULL OR r.branch_id = CAST(:branchId AS INTEGER))"; }
 
     public List<OccupancyRow> occupancy(ReportFilter f) {
         var p = params(f);

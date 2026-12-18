@@ -10,6 +10,7 @@ import java.util.Optional;
 public interface CleaningTaskRepository {
     Optional<CleaningTask> findById(int id, boolean lock);
     Optional<CleaningTask> findByStay(int stayId);
+    Optional<Integer> oldestQueued(int branchId);
     CleaningTaskDetails details(int id);
     PageResult<CleaningTaskDetails> search(int branchId, Integer assigneeId, CleaningTaskQuery query,
             Instant todayStart, Instant tomorrowStart);

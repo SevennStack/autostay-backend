@@ -1,5 +1,6 @@
 package com.sevennstack.autostay.housekeeping.application.usecase;
 
+import com.sevennstack.autostay.housekeeping.application.event.CleaningQueueChanged;
 import com.sevennstack.autostay.housekeeping.application.model.CleaningTaskResult;
 import com.sevennstack.autostay.housekeeping.application.model.FaultReportResult;
 import com.sevennstack.autostay.housekeeping.domain.dto.CleaningTaskQuery;
@@ -28,6 +29,7 @@ import java.time.Clock;
 import java.time.ZoneId;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -43,10 +45,12 @@ public class HousekeepingUseCase {
     private final RoomsUseCase roomsUseCase;
     private final Clock clock;
     private final ZoneId businessTimeZone;
+    private final ApplicationEventPublisher events;
 
     public HousekeepingUseCase(CleaningTaskRepository cleaningTaskRepository, FaultReportRepository faultReportRepository,
             HousekeepingRoomRepository housekeepingRoomRepository, HousekeepingStaffUseCase housekeepingStaffUseCase,
-            RoomsUseCase roomsUseCase, Clock clock, @Value("${app.business-time-zone}") String businessTimeZone) {
+            RoomsUseCase roomsUseCase, Clock clock, @Value("${app.business-time-zone}") String businessTimeZone,
+            ApplicationEventPublisher events) {
         this.cleaningTaskRepository = cleaningTaskRepository;
         this.faultReportRepository = faultReportRepository;
         this.housekeepingRoomRepository = housekeepingRoomRepository;
@@ -54,6 +58,7 @@ public class HousekeepingUseCase {
         this.roomsUseCase = roomsUseCase;
         this.clock = clock;
         this.businessTimeZone = ZoneId.of(businessTimeZone);
+        this.events = events;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -67,8 +72,8 @@ public class HousekeepingUseCase {
         var existing = cleaningTaskRepository.findByStay(stayId);
         if (existing.isPresent()) return taskResult(existing.get().getId());
         cleaningTaskRepository.lockAssignmentScope(room.branchId());
-        var housekeeper = housekeepingStaffUseCase.leastLoadedForAssignment(actor);
-        int id = cleaningTaskRepository.create(roomId, stayId, housekeeper.map(staff -> staff.id()).orElse(null), clock.instant());
+        int id = cleaningTaskRepository.create(roomId, stayId, null, clock.instant());
+        dispatchQueue(room.branchId());
         return taskResult(id);
     }
 
@@ -93,6 +98,7 @@ public class HousekeepingUseCase {
         var staff = housekeepingStaffUseCase.requireAssignable(actor, housekeeperId);
         task.assign(staff.id(), actor.userId(), clock.instant());
         cleaningTaskRepository.save(task);
+        events.publishEvent(new CleaningQueueChanged(room.branchId(), staff.id()));
         return taskResult(id);
     }
 
@@ -106,6 +112,7 @@ public class HousekeepingUseCase {
         task.start(clock.instant());
         requireCleaningRoom(room);
         cleaningTaskRepository.save(task);
+        events.publishEvent(new CleaningQueueChanged(room.branchId(), null));
         return taskResult(id);
     }
 
@@ -121,6 +128,8 @@ public class HousekeepingUseCase {
         requireCleaningRoom(room);
         cleaningTaskRepository.save(task);
         roomsUseCase.confirmHousekeepingCleaning(actor, task.getRoomId());
+        cleaningTaskRepository.lockAssignmentScope(room.branchId());
+        dispatchQueue(room.branchId());
         return taskResult(id);
     }
 
@@ -211,5 +220,26 @@ public class HousekeepingUseCase {
         if (text == null || text.isBlank()) return null;
         if (text.strip().length() > maximum) throw new InvalidRequestException();
         return text.strip();
+    }
+
+    /**
+     * Hands queued tasks, oldest first, to housekeepers with no open task. Runs inside the caller's
+     * transaction after it locked the branch assignment scope, so concurrent check-outs and completions
+     * cannot give two rooms to the same person. Tasks stay PENDING while nobody is free.
+     */
+    private void dispatchQueue(int branchId) {
+        boolean anyAssigned = false;
+        while (true) {
+            var taskId = cleaningTaskRepository.oldestQueued(branchId);
+            if (taskId.isEmpty()) break;
+            var free = housekeepingStaffUseCase.freeForQueue(branchId);
+            if (free.isEmpty()) break;
+            var task = task(taskId.get(), true);
+            task.assignFromQueue(free.get().id(), clock.instant());
+            cleaningTaskRepository.save(task);
+            events.publishEvent(new CleaningQueueChanged(branchId, free.get().id()));
+            anyAssigned = true;
+        }
+        if (!anyAssigned) events.publishEvent(new CleaningQueueChanged(branchId, null));
     }
 }

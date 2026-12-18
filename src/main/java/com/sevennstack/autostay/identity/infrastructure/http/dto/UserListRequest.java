@@ -16,13 +16,14 @@ public record UserListRequest(
         @Pattern(regexp = "Administrador|Gerente|Recepcionista|Camarera|Cocina")
         @Schema(allowableValues = {"Administrador", "Gerente", "Recepcionista", "Camarera", "Cocina"}) String role,
         @Positive @Schema(description = "Exact branch ID") Integer branchId,
+        @Positive @Schema(description = "Exact staff shift ID") Integer staffShiftId,
         @Schema(description = "Omit to include active and inactive users") Boolean active,
         @Min(0) @Schema(defaultValue = "0") Integer page,
         @Min(1) @Max(100) @Schema(defaultValue = "20") Integer size,
-        @Schema(defaultValue = "username", allowableValues = {"id", "fullName", "username", "role", "branchId", "active", "createdAt"}) String sort,
+        @Schema(defaultValue = "username", allowableValues = {"id", "fullName", "username", "role", "branchId", "staffShiftId", "active", "createdAt"}) String sort,
         @Pattern(regexp = "ASC|DESC") @Schema(defaultValue = "ASC", allowableValues = {"ASC", "DESC"}) String direction) {
     public UserQuery toQuery() {
-        return new UserQuery(q, username, role == null ? null : Role.fromName(role), branchId, active,
+        return new UserQuery(q, username, role == null ? null : Role.fromName(role), branchId, staffShiftId, active,
                 page == null ? 0 : page, size == null ? 20 : size,
                 UserSort.fromField(sort == null ? "username" : sort), direction == null || direction.equals("ASC"));
     }

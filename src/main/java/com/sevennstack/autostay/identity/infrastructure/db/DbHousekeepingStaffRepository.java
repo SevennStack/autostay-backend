@@ -41,6 +41,16 @@ public class DbHousekeepingStaffRepository implements HousekeepingStaffRepositor
     }
 
     @Override
+    public Optional<HousekeeperDetails> freeForShare(int branchId) {
+        // Free means no open task at all; whoever has been idle the longest receives the next room.
+        return jdbcTemplate.query(SELECT + FROM + WHERE + """
+                 AND NOT EXISTS (SELECT 1 FROM cleaning_task t WHERE t.housekeeper_id = u.id
+                                 AND t.status IN ('PENDING', 'ASSIGNED', 'IN_PROGRESS'))
+                 ORDER BY (SELECT max(t.completed_at) FROM cleaning_task t WHERE t.housekeeper_id = u.id) NULLS FIRST, u.id
+                 LIMIT 1 FOR SHARE OF u""", MAPPER, branchId).stream().findFirst();
+    }
+
+    @Override
     public PageResult<HousekeeperDetails> search(int branchId, String q, int page, int size, String sort, boolean ascending) {
         String where = WHERE;
         List<Object> parameters = new ArrayList<>();

@@ -7,6 +7,7 @@ import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
 import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +43,13 @@ public class GlobalExceptionHandler {
             HandlerMethodValidationException.class, MethodArgumentTypeMismatchException.class})
     public ResponseEntity<ApiError> invalidRequest() {
         return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(new ApiError("invalid_request"));
+    }
+
+    // Two transactions changed the same row (e.g. two receptionists assigning one room): the loser is rolled back
+    // and gets a clear conflict instead of an unhandled error that ends as 401 on /error.
+    @ExceptionHandler(ConcurrencyFailureException.class)
+    public ResponseEntity<ApiError> concurrentUpdate() {
+        return ResponseEntity.status(409).contentType(MediaType.APPLICATION_JSON).body(new ApiError("concurrent_update"));
     }
 
 }

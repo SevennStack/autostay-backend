@@ -13,4 +13,6 @@ public interface UserRepository {
     int create(User user);
     void saveProfile(User user);
     void saveLoginState(User user);
+
+    boolean staffShiftExists(int staffShiftId);
 }

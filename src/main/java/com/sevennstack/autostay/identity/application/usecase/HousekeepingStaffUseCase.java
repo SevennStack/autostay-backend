@@ -51,4 +51,10 @@ public class HousekeepingStaffUseCase {
             throw new ForbiddenException();
         }
     }
+
+    /** Finds a free housekeeper of the branch for the cleaning queue; the caller holds the branch assignment lock. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<HousekeeperDetails> freeForQueue(int branchId) {
+        return housekeepingStaffRepository.freeForShare(branchId);
+    }
 }

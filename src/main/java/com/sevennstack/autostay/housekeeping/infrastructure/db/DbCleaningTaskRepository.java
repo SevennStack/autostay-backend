@@ -86,6 +86,15 @@ public class DbCleaningTaskRepository implements CleaningTaskRepository {
     }
 
     @Override
+    public Optional<Integer> oldestQueued(int branchId) {
+        return jdbcTemplate.query("""
+                SELECT t.id FROM cleaning_task t JOIN room r ON r.id = t.room_id
+                WHERE r.branch_id = ? AND t.status = 'PENDING' AND t.housekeeper_id IS NULL
+                ORDER BY t.created_at, t.id LIMIT 1
+                """, (row, index) -> row.getInt(1), branchId).stream().findFirst();
+    }
+
+    @Override
     public void lockAssignmentScope(int branchId) {
         // Compatible with FK key-share locks; serializes automatic and manual assignment in one branch.
         jdbcTemplate.queryForObject("SELECT id FROM branch WHERE id = ? FOR NO KEY UPDATE", Integer.class, branchId);

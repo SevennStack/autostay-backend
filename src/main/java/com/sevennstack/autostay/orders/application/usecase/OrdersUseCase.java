@@ -142,7 +142,12 @@ public class OrdersUseCase {
      * @return matching orders in chronological order
      */
     public List<OrderDetails> ordersForBranch(AuthenticatedUser actor, OrderStatus status) {
-        requireReceptionist(actor);
+        // Kitchen may review what it already delivered in its branch; everything else stays with reception.
+        if (actor != null && actor.role() == Role.KITCHEN && status == OrderStatus.DELIVERED) {
+            requireKitchen(actor);
+        } else {
+            requireReceptionist(actor);
+        }
         return orderRepository.findOrdersByBranch(actor.branchId(), status);
     }
 

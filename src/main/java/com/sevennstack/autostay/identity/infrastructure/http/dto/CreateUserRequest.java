@@ -14,7 +14,9 @@ public record CreateUserRequest(
                 accessMode = Schema.AccessMode.WRITE_ONLY) String password,
         @NotBlank @Pattern(regexp = "Administrador|Gerente|Recepcionista|Camarera|Cocina")
         @Schema(allowableValues = {"Administrador", "Gerente", "Recepcionista", "Camarera", "Cocina"}, example = "Recepcionista") String role,
-        @Positive @Schema(description = "Optional existing branch ID", example = "1") Integer branchId) {
+        @Positive @Schema(description = "Optional existing branch ID", example = "1") Integer branchId,
+        @Positive @Schema(description = "Optional existing staff shift ID; only for Recepcionista, Camarera and Cocina",
+                example = "1") Integer staffShiftId) {
     @Override
     public String toString() {
         return "CreateUserRequest[username=" + username + ", password=<redacted>]";

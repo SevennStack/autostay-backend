@@ -110,6 +110,8 @@ class AccessControlIntegrationTests {
             new Endpoint("PUT", "/api/admin/users/{id}", "{}", ADMIN_ONLY),
             new Endpoint("PATCH", "/api/admin/users/{id}/active", "{}", ADMIN_ONLY),
             new Endpoint("DELETE", "/api/admin/users/{id}", null, ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/staff-shifts", null, ADMIN_ONLY),
+            new Endpoint("PUT", "/api/admin/staff-shifts/{id}", "{\"startTime\":\"07:00\",\"endTime\":\"13:00\"}", ADMIN_ONLY),
             new Endpoint("GET", "/api/admin/rooms", null, ADMIN_ONLY),
             new Endpoint("GET", "/api/admin/rooms/{id}", null, ADMIN_ONLY),
             new Endpoint("POST", "/api/admin/rooms", "{}", ADMIN_ONLY),

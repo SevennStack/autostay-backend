@@ -7,5 +7,6 @@ import java.util.Optional;
 public interface HousekeepingStaffRepository {
     Optional<HousekeeperDetails> findActiveForShare(int branchId, int userId);
     Optional<HousekeeperDetails> leastLoadedForShare(int branchId);
+    Optional<HousekeeperDetails> freeForShare(int branchId);
     PageResult<HousekeeperDetails> search(int branchId, String q, int page, int size, String sort, boolean ascending);
 }

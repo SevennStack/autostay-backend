@@ -12,6 +12,8 @@ public record UpdateUserRequest(
         @NotBlank @Pattern(regexp = "Administrador|Gerente|Recepcionista|Camarera|Cocina")
         @Schema(allowableValues = {"Administrador", "Gerente", "Recepcionista", "Camarera", "Cocina"}, example = "Recepcionista") String role,
         @Positive @Schema(description = "Null or omitted clears the branch association", example = "1") Integer branchId,
+        @Positive @Schema(description = "Null or omitted clears the staff shift; only for Recepcionista, Camarera and Cocina",
+                example = "1") Integer staffShiftId,
         @Size(min = 8, max = 72)
         @Schema(description = "Optional replacement password; null or omitted keeps the current password. At most 72 UTF-8 bytes",
                 format = "password", accessMode = Schema.AccessMode.WRITE_ONLY) String password) {

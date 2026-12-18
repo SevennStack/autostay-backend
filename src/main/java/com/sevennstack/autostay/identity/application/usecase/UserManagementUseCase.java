@@ -52,21 +52,21 @@ public class UserManagementUseCase {
 
     @Transactional
     public UserResult create(AuthenticatedUser actor, String fullName, String username, String password,
-            Role role, Integer branchId) {
+            Role role, Integer branchId, Integer staffShiftId) {
         requireAdministrator(actor);
-        validateProfile(actor, fullName, username, role, branchId);
+        validateProfile(actor, fullName, username, role, branchId, staffShiftId);
         validatePassword(password);
         User user = new User(0, fullName.strip(), username, passwordHashService.hash(password),
-                role, branchId, true, 0, null, clock.instant());
+                role, branchId, staffShiftId, true, 0, null, clock.instant());
         int id = userRepository.create(user);
         return UserResult.from(find(id, false));
     }
 
     @Transactional
     public UserResult update(AuthenticatedUser actor, int id, String fullName, String username,
-            Role role, Integer branchId, String password) {
+            Role role, Integer branchId, Integer staffShiftId, String password) {
         requireAdministrator(actor);
-        validateProfile(actor, fullName, username, role, branchId);
+        validateProfile(actor, fullName, username, role, branchId, staffShiftId);
         if (password != null) validatePassword(password);
         User user = find(id, true);
         if (id == actor.userId() && role != Role.ADMINISTRATOR) {
@@ -74,7 +74,7 @@ public class UserManagementUseCase {
         }
         boolean revokeSessions = password != null || !username.equals(user.getUsername())
                 || role != user.getRole() || !Objects.equals(branchId, user.getBranchId());
-        user.updateProfile(fullName.strip(), username, role, branchId);
+        user.updateProfile(fullName.strip(), username, role, branchId, staffShiftId);
         if (password != null) user.changePassword(passwordHashService.hash(password));
         userRepository.saveProfile(user);
         if (revokeSessions) tokenCredentialRepository.revokeAllForUser(id, clock.instant());
@@ -98,11 +98,21 @@ public class UserManagementUseCase {
                 .orElseThrow(() -> new ResourceNotFoundException("user_not_found"));
     }
 
-    private void validateProfile(AuthenticatedUser actor, String fullName, String username, Role role, Integer branchId) {
+    private void validateProfile(AuthenticatedUser actor, String fullName, String username, Role role, Integer branchId,
+            Integer staffShiftId) {
         if (fullName == null || fullName.isBlank() || fullName.length() > 150
                 || username == null || !username.matches("[A-Za-z0-9]{4,20}") || role == null
                 || (branchId != null && branchId <= 0)) throw new InvalidRequestException();
         if (branchId != null) branchesUseCase.get(actor, branchId);
+        if (staffShiftId != null) {
+            // Only branch staff works a fixed shift; administrators and managers do not.
+            if (staffShiftId <= 0 || role == Role.ADMINISTRATOR || role == Role.MANAGER) {
+                throw new InvalidRequestException();
+            }
+            if (!userRepository.staffShiftExists(staffShiftId)) {
+                throw new ResourceNotFoundException("staff_shift_not_found");
+            }
+        }
     }
 
     private void validatePassword(String password) {

@@ -20,14 +20,15 @@ import org.springframework.stereotype.Repository;
 public class DbUserRepository implements UserRepository {
     private static final String SELECT = """
             SELECT u.id, u.full_name, u.username, u.password_hash, r.name AS role_name,
-                   u.branch_id, u.active, u.failed_attempts, u.locked_until, u.created_at
+                   u.branch_id, u.staff_shift_id, u.active, u.failed_attempts, u.locked_until, u.created_at
             FROM user_account u JOIN role r ON r.id = u.role_id
             """;
     private static final RowMapper<User> MAPPER = (row, number) -> {
         Timestamp lockedUntil = row.getTimestamp("locked_until");
         return new User(row.getInt("id"), row.getString("full_name"), row.getString("username"),
                 row.getString("password_hash"), Role.fromName(row.getString("role_name")),
-                row.getObject("branch_id", Integer.class), row.getBoolean("active"),
+                row.getObject("branch_id", Integer.class), row.getObject("staff_shift_id", Integer.class),
+                row.getBoolean("active"),
                 row.getInt("failed_attempts"), lockedUntil == null ? null : lockedUntil.toInstant(),
                 row.getTimestamp("created_at").toInstant());
     };
@@ -75,6 +76,10 @@ public class DbUserRepository implements UserRepository {
             where.append(" AND u.branch_id = ?");
             parameters.add(query.branchId());
         }
+        if (query.staffShiftId() != null) {
+            where.append(" AND u.staff_shift_id = ?");
+            parameters.add(query.staffShiftId());
+        }
         if (query.active() != null) {
             where.append(" AND u.active = ?");
             parameters.add(query.active());
@@ -87,6 +92,7 @@ public class DbUserRepository implements UserRepository {
             case USERNAME -> "u.username";
             case ROLE -> "r.name";
             case BRANCH_ID -> "u.branch_id";
+            case STAFF_SHIFT_ID -> "u.staff_shift_id";
             case ACTIVE -> "u.active";
             case CREATED_AT -> "u.created_at";
         };
@@ -104,10 +110,12 @@ public class DbUserRepository implements UserRepository {
     public int create(User user) {
         try {
             return jdbc.queryForObject("""
-                    INSERT INTO user_account (full_name, username, password_hash, role_id, branch_id, active, created_at)
-                    VALUES (?, ?, ?, (SELECT id FROM role WHERE name = ?), ?, ?, ?) RETURNING id
+                    INSERT INTO user_account (full_name, username, password_hash, role_id, branch_id, staff_shift_id,
+                        active, created_at)
+                    VALUES (?, ?, ?, (SELECT id FROM role WHERE name = ?), ?, ?, ?, ?) RETURNING id
                     """, Integer.class, user.getFullName(), user.getUsername(), user.getPasswordHash(),
-                    user.getRole().getName(), user.getBranchId(), user.isActive(), Timestamp.from(user.getCreatedAt()));
+                    user.getRole().getName(), user.getBranchId(), user.getStaffShiftId(), user.isActive(),
+                    Timestamp.from(user.getCreatedAt()));
         } catch (DuplicateKeyException exception) {
             throw duplicate(exception);
         }
@@ -118,10 +126,10 @@ public class DbUserRepository implements UserRepository {
         try {
             jdbc.update("""
                     UPDATE user_account SET full_name = ?, username = ?, password_hash = ?,
-                        role_id = (SELECT id FROM role WHERE name = ?), branch_id = ?, active = ?,
+                        role_id = (SELECT id FROM role WHERE name = ?), branch_id = ?, staff_shift_id = ?, active = ?,
                         failed_attempts = ?, locked_until = ? WHERE id = ?
                     """, user.getFullName(), user.getUsername(), user.getPasswordHash(), user.getRole().getName(),
-                    user.getBranchId(), user.isActive(), user.getFailedAttempts(),
+                    user.getBranchId(), user.getStaffShiftId(), user.isActive(), user.getFailedAttempts(),
                     user.getLockedUntil() == null ? null : Timestamp.from(user.getLockedUntil()), user.getId());
         } catch (DuplicateKeyException exception) {
             throw duplicate(exception);
@@ -134,6 +142,12 @@ public class DbUserRepository implements UserRepository {
             return new ConflictException("username_taken");
         }
         throw exception;
+    }
+
+    @Override
+    public boolean staffShiftExists(int staffShiftId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM staff_shift WHERE id = ?)", Boolean.class, staffShiftId));
     }
 
     @Override

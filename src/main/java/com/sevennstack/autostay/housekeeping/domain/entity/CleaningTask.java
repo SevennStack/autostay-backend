@@ -29,6 +29,15 @@ public class CleaningTask {
         if (status == CleaningTaskStatus.PENDING) status = CleaningTaskStatus.ASSIGNED;
     }
 
+    /** Assigns a queued task automatically; no manager is recorded as assigner. */
+    public void assignFromQueue(int housekeeperId, Instant now) {
+        if (status != CleaningTaskStatus.PENDING) throw new ConflictException("cleaning_task_already_assigned");
+        this.housekeeperId = housekeeperId;
+        this.assignedBy = null;
+        this.assignedAt = now;
+        status = CleaningTaskStatus.ASSIGNED;
+    }
+
     public void start(Instant now) {
         if (status != CleaningTaskStatus.ASSIGNED) throw new ConflictException("cleaning_task_not_assigned");
         status = CleaningTaskStatus.IN_PROGRESS;
