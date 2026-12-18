@@ -5,6 +5,8 @@ import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
 import com.sevennstack.autostay.stays.application.usecase.StaysUseCase;
 import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckInRequest;
 import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckInResponse;
+import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckOutRequest;
+import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckOutResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -14,16 +16,18 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Exposes the authenticated stay check-in endpoint. */
+/** Exposes authenticated check-in and checkout endpoints. */
 @RestController
 @RequestMapping("/api/stays")
 @Tag(name = "Stays", description = "Check-in and stay lifecycle operations.")
@@ -67,5 +71,36 @@ public class StaysController {
         // Keep HTTP mapping separate from the transactional check-in flow.
         CheckInResponse response = CheckInResponse.from(staysUseCase.checkIn(actor, request.toCommand()));
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(response);
+    }
+
+    /** Calculates and pays the final bill before completing the stay.
+     *
+     * @param actor authenticated receptionist
+     * @param stayId active stay identifier
+     * @param request payment method only; time and all amounts come from backend services
+     * @return completed stay, charge breakdown, and simulated receipt numbers
+     */
+    @PostMapping("/{stayId}/check-out")
+    @Operation(operationId = "checkOutStay", summary = "Check out and settle an active stay",
+            description = "The backend resolves checkout time, consumption, deposit, open register, charge, payment, and room state in one transaction.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Stay completed and account settled", useReturnTypeSchema = true),
+            @ApiResponse(responseCode = "400", description = "invalid_request or unsupported payment method",
+                    content = @Content(schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "401", description = "Missing or invalid bearer token",
+                    content = @Content(schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "403", description = "Only receptionists may check out within their branch",
+                    content = @Content(schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "404", description = "Stay or open cash register not found",
+                    content = @Content(schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "409", description = "Pending orders, unsettled account, or invalid stay state",
+                    content = @Content(schema = @Schema(implementation = ApiError.class)))
+    })
+    public ResponseEntity<CheckOutResponse> checkOut(
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable @Positive int stayId, @Valid @RequestBody CheckOutRequest request) {
+        CheckOutResponse response = CheckOutResponse.from(
+                staysUseCase.checkOut(actor, stayId, request.toCommand()));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
     }
 }

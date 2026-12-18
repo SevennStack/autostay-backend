@@ -1,5 +1,14 @@
 package com.sevennstack.autostay.stays.application.usecase;
 
+import com.sevennstack.autostay.billing.application.usecase.BillingUseCase;
+import com.sevennstack.autostay.billing.application.usecase.CashRegisterUseCase;
+import com.sevennstack.autostay.billing.application.usecase.PaymentUseCase;
+import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
+import com.sevennstack.autostay.billing.domain.dto.ChargeResult;
+import com.sevennstack.autostay.billing.domain.dto.CreateChargeCommand;
+import com.sevennstack.autostay.billing.domain.dto.PaymentCommand;
+import com.sevennstack.autostay.billing.domain.dto.PaymentResult;
+import com.sevennstack.autostay.orders.application.usecase.OrdersUseCase;
 import com.sevennstack.autostay.pricing.application.usecase.PricingUseCase;
 import com.sevennstack.autostay.pricing.domain.dto.StayCheckInConfiguration;
 import com.sevennstack.autostay.rooms.application.model.RoomResult;
@@ -9,15 +18,20 @@ import com.sevennstack.autostay.shared.domain.enums.Role;
 import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
 import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
+import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
 import com.sevennstack.autostay.shared.domain.service.AuditUserContext;
 import com.sevennstack.autostay.stays.application.model.StayCheckInResult;
+import com.sevennstack.autostay.stays.application.model.StayCheckOutResult;
 import com.sevennstack.autostay.stays.domain.dto.CheckInCommand;
 import com.sevennstack.autostay.stays.domain.dto.CheckInReservationCommand;
+import com.sevennstack.autostay.stays.domain.dto.CheckOutCommand;
 import com.sevennstack.autostay.stays.domain.dto.CustomerIdentityCommand;
 import com.sevennstack.autostay.stays.domain.dto.CustomerIdentity;
+import com.sevennstack.autostay.stays.domain.dto.StayCheckoutTarget;
 import com.sevennstack.autostay.stays.domain.enums.StayStatus;
 import com.sevennstack.autostay.stays.domain.repository.CustomerRepository;
 import com.sevennstack.autostay.stays.domain.repository.StayRepository;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -29,7 +43,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Coordinates customer resolution, room assignment, and stay creation. */
+/** Coordinates customer resolution, check-in, checkout, and stay state changes. */
 @Service
 @Transactional(readOnly = true)
 public class StaysUseCase {
@@ -37,6 +51,10 @@ public class StaysUseCase {
     private final StayRepository stayRepository;
     private final RoomsUseCase roomsUseCase;
     private final PricingUseCase pricingUseCase;
+    private final BillingUseCase billingUseCase;
+    private final PaymentUseCase paymentUseCase;
+    private final CashRegisterUseCase cashRegisterUseCase;
+    private final OrdersUseCase ordersUseCase;
     private final AuditUserContext auditUserContext;
     private final Clock clock;
     private final ZoneId businessTimeZone;
@@ -47,17 +65,27 @@ public class StaysUseCase {
      * @param stayRepository stay persistence
      * @param roomsUseCase room assignment capability
      * @param pricingUseCase historical pricing resolution capability
+     * @param billingUseCase authoritative charge calculation
+     * @param paymentUseCase reservation-deposit and charge-payment operations
+     * @param cashRegisterUseCase current branch cashier register lookup
+     * @param ordersUseCase consumption calculation and charge association
      * @param auditUserContext transaction-local audit actor context
      * @param clock server clock
      * @param businessTimeZone configured business time zone
      */
     public StaysUseCase(CustomerRepository customerRepository, StayRepository stayRepository,
-            RoomsUseCase roomsUseCase, PricingUseCase pricingUseCase, AuditUserContext auditUserContext,
-            Clock clock, @Value("${app.business-time-zone}") String businessTimeZone) {
+            RoomsUseCase roomsUseCase, PricingUseCase pricingUseCase, BillingUseCase billingUseCase,
+            PaymentUseCase paymentUseCase, CashRegisterUseCase cashRegisterUseCase, OrdersUseCase ordersUseCase,
+            AuditUserContext auditUserContext, Clock clock,
+            @Value("${app.business-time-zone}") String businessTimeZone) {
         this.customerRepository = customerRepository;
         this.stayRepository = stayRepository;
         this.roomsUseCase = roomsUseCase;
         this.pricingUseCase = pricingUseCase;
+        this.billingUseCase = billingUseCase;
+        this.paymentUseCase = paymentUseCase;
+        this.cashRegisterUseCase = cashRegisterUseCase;
+        this.ordersUseCase = ordersUseCase;
         this.auditUserContext = auditUserContext;
         this.clock = clock;
         this.businessTimeZone = ZoneId.of(businessTimeZone);
@@ -112,6 +140,54 @@ public class StaysUseCase {
                 command.reservationId(), command.checkInAt(), pricing);
     }
 
+    /** Calculates, pays, and completes an active stay within one database transaction.
+     *
+     * @param actor authenticated receptionist
+     * @param stayId active stay identifier
+     * @param command payment method selected for the remaining charge balance
+     * @return completed stay with billing and simulated receipt details
+     */
+    @Transactional
+    public StayCheckOutResult checkOut(AuthenticatedUser actor, int stayId, CheckOutCommand command) {
+        requireCheckoutReceptionist(actor);
+        validateCheckOutCommand(stayId, command);
+
+        // Lock the stay before reading orders, deposits, or billing data so order creation serializes with checkout.
+        StayCheckoutTarget stay = findActiveStayForCheckout(stayId, actor);
+        Instant checkOutAt = clock.instant();
+        CashRegisterDetails register = cashRegisterUseCase.getCurrent(actor);
+        BigDecimal consumption = ordersUseCase.consumptionForCheckout(actor, stayId);
+        BigDecimal appliedDeposit = BigDecimal.ZERO;
+        if (stay.reservationId() != null) {
+            appliedDeposit = paymentUseCase.getNetReservationDepositForCheckout(actor, stay.reservationId());
+        }
+
+        auditUserContext.setCurrentUser(actor.userId());
+        ChargeResult charge = billingUseCase.createCharge(new CreateChargeCommand(stayId, checkOutAt,
+                register.id(), consumption, appliedDeposit), actor);
+        ordersUseCase.associateOrdersWithCharge(actor, stayId, charge.chargeId());
+
+        // A zero-value charge is already settled and must not create a fictitious payment row.
+        PaymentResult payment = null;
+        BigDecimal balanceDue = BigDecimal.ZERO;
+        if (charge.total().signum() > 0) {
+            payment = paymentUseCase.recordChargePayment(actor, charge.chargeId(),
+                    new PaymentCommand(charge.total(), command.paymentMethodCode(), register.id()));
+            balanceDue = payment.balanceDue();
+            if (balanceDue.signum() != 0) {
+                throw new ConflictException("checkout_balance_unpaid");
+            }
+        }
+
+        if (!stayRepository.completeCheckout(stayId, actor.userId(), checkOutAt)) {
+            throw new ConflictException("stay_not_active");
+        }
+        roomsUseCase.markCleaningAfterCheckout(actor, stay.roomId());
+        String paymentReceiptNumber = payment == null ? null : payment.receiptNumber();
+        return new StayCheckOutResult(stayId, stay.roomId(), StayStatus.COMPLETED, checkOutAt,
+                charge, paymentReceiptNumber, balanceDue);
+    }
+
     /** Resolves or creates a customer using the same identity rules as check-in.
      *
      * @param actor authenticated receptionist
@@ -139,6 +215,30 @@ public class StaysUseCase {
         if (command == null || command.roomId() <= 0 || command.stayShiftId() <= 0) {
             throw new InvalidRequestException();
         }
+    }
+
+    /** Validates checkout identifiers and the required method code without accepting financial values. */
+    private void validateCheckOutCommand(int stayId, CheckOutCommand command) {
+        if (stayId <= 0 || command == null || command.paymentMethodCode() == null
+                || command.paymentMethodCode().isBlank() || command.paymentMethodCode().strip().length() > 15) {
+            throw new InvalidRequestException();
+        }
+    }
+
+    /** Locks and scopes an active stay to the authenticated receptionist. */
+    private StayCheckoutTarget findActiveStayForCheckout(int stayId, AuthenticatedUser actor) {
+        var result = stayRepository.findForCheckoutForUpdate(stayId);
+        if (result.isEmpty()) {
+            throw new ResourceNotFoundException("stay_not_found");
+        }
+        StayCheckoutTarget stay = result.get();
+        if (!Integer.valueOf(stay.branchId()).equals(actor.branchId())) {
+            throw new ForbiddenException();
+        }
+        if (stay.status() != StayStatus.ACTIVE) {
+            throw new ConflictException("stay_not_active");
+        }
+        return stay;
     }
 
     /** Normalizes and validates customer identifiers supplied for check-in.
@@ -245,6 +345,14 @@ public class StaysUseCase {
     /** Restricts check-in to reception staff. */
     private void requireReceptionist(AuthenticatedUser actor) {
         if (actor == null || actor.role() != Role.RECEPTIONIST) {
+            throw new ForbiddenException();
+        }
+    }
+
+    /** Restricts checkout to branch-assigned receptionists. */
+    private void requireCheckoutReceptionist(AuthenticatedUser actor) {
+        if (actor == null || actor.userId() < 1 || actor.role() != Role.RECEPTIONIST
+                || actor.branchId() == null || actor.branchId() < 1) {
             throw new ForbiddenException();
         }
     }

@@ -44,6 +44,7 @@ public class PaymentUseCase {
     private static final String ISSUED_CHARGE_STATUS = "ISSUED";
     private static final String ACTIVE_STAY_STATUS = "ACTIVE";
     private static final String PENDING_RESERVATION_STATUS = "PENDING";
+    private static final String FULFILLED_RESERVATION_STATUS = "FULFILLED";
 
     private final PaymentRepository paymentRepository;
     private final CashRegisterRepository cashRegisterRepository;
@@ -229,6 +230,43 @@ public class PaymentUseCase {
             refundableTotal = refundableTotal.add(refundableAmount);
         }
         return refundableTotal;
+    }
+
+    /** Returns the net deposit actually retained for a reservation fulfilled by check-in.
+     *
+     * @param actor authenticated receptionist assigned to the reservation's branch
+     * @param reservationId fulfilled reservation identifier linked to the stay
+     * @return non-voided reservation payments less all recorded refunds
+     */
+    @Transactional
+    public BigDecimal getNetReservationDepositForCheckout(AuthenticatedUser actor, int reservationId) {
+        requireReceptionist(actor);
+        validateIdentifier(reservationId, "reservation_id_invalid");
+        ReservationPaymentTarget target = findReservationForUpdate(reservationId);
+        requireTargetBranch(target.branchId(), actor);
+        if (!FULFILLED_RESERVATION_STATUS.equals(target.status())) {
+            throw new ConflictException("reservation_not_fulfilled");
+        }
+        if (target.depositAmount() == null || target.depositAmount().signum() < 0) {
+            throw new ConflictException("reservation_deposit_invalid");
+        }
+
+        // Lock active payments before calculating the net amount so concurrent refunds cannot race checkout.
+        List<PaymentDetails> payments = paymentRepository.findActivePaymentsForReservationForUpdate(reservationId);
+        BigDecimal netDeposit = BigDecimal.ZERO.setScale(CURRENCY_SCALE);
+        for (PaymentDetails payment : payments) {
+            BigDecimal alreadyRefunded = refundRepository.sumRefundsForPayment(payment.paymentId());
+            BigDecimal remainingAmount = payment.amount().subtract(alreadyRefunded)
+                    .setScale(CURRENCY_SCALE, RoundingMode.UNNECESSARY);
+            if (remainingAmount.signum() < 0) {
+                throw new ConflictException("payment_refund_balance_inconsistent");
+            }
+            netDeposit = netDeposit.add(remainingAmount);
+        }
+        if (netDeposit.compareTo(target.depositAmount()) > 0) {
+            throw new ConflictException("reservation_deposit_balance_inconsistent");
+        }
+        return netDeposit;
     }
 
     /** Ensures a pending reservation still has its full required deposit collected.

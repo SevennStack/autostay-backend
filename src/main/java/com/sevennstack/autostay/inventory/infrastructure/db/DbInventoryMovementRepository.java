@@ -52,18 +52,28 @@ public class DbInventoryMovementRepository implements InventoryMovementRepositor
         // Locking the item makes a repeated deduction for the same item idempotent.
         return jdbcTemplate.query("""
                 SELECT i.id, r.branch_id, i.product_id, i.quantity,
-                       (o.status <> 'CANCELLED' AND o.charge_id IS NULL AND s.status = 'ACTIVE') AS consumable
+                       (o.status <> 'CANCELLED' AND o.charge_id IS NULL AND s.status = 'ACTIVE') AS consumable,
+                       (o.status IN ('PENDING', 'PREPARING') AND o.charge_id IS NULL
+                           AND s.status = 'ACTIVE') AS cancelable
                 FROM customer_order_item i JOIN customer_order o ON o.id = i.order_id
                 JOIN stay s ON s.id = o.stay_id JOIN room r ON r.id = s.room_id
                 WHERE i.id = ? FOR UPDATE OF i
                 """, (row, index) -> new OrderStockItem(row.getInt("id"), row.getInt("branch_id"),
-                        row.getInt("product_id"), row.getInt("quantity"), row.getBoolean("consumable")), orderItemId)
+                        row.getInt("product_id"), row.getInt("quantity"), row.getBoolean("consumable"),
+                        row.getBoolean("cancelable")), orderItemId)
                 .stream().findFirst();
     }
 
     @Override
     public Optional<InventoryMovement> findExitByOrderItem(int orderItemId) {
         return jdbcTemplate.query(SELECT + FROM + " WHERE x.order_item_id = ? AND x.type = 'EXIT'",
+                MAPPER, orderItemId).stream().findFirst();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<InventoryMovement> findEntryByOrderItem(int orderItemId) {
+        return jdbcTemplate.query(SELECT + FROM + " WHERE x.order_item_id = ? AND x.type = 'ENTRY'",
                 MAPPER, orderItemId).stream().findFirst();
     }
 }

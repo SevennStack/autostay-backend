@@ -149,6 +149,28 @@ public class RoomsUseCase {
         return saveChange(room, previousStatus, actor);
     }
 
+    /** Moves an occupied room to cleaning as part of a successful checkout.
+     *
+     * @param actor authenticated receptionist
+     * @param id room identifier
+     * @return room after it enters the cleaning state
+     */
+    @Transactional
+    public RoomResult markCleaningAfterCheckout(AuthenticatedUser actor, int id) {
+        if (actor == null || actor.role() != Role.RECEPTIONIST) {
+            throw new ForbiddenException();
+        }
+
+        // Lock the room so a concurrent operation cannot overwrite checkout's final room state.
+        Room room = find(id, true);
+        resolveBranch(actor, room.getBranchId());
+        var previousStatus = room.getStatus();
+        room.markCleaning(clock.instant());
+        roomRepository.save(room);
+        roomRepository.recordStatusChange(room, previousStatus, actor.userId());
+        return result(room);
+    }
+
     /** Reserves an available room for a reservation in the actor's branch.
      *
      * @param actor authenticated receptionist

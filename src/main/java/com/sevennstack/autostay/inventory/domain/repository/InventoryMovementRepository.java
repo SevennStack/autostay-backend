@@ -14,4 +14,6 @@ public interface InventoryMovementRepository {
             Integer orderItemId, int userId, Instant now, String note);
     Optional<OrderStockItem> lockOrderItem(int orderItemId);
     Optional<InventoryMovement> findExitByOrderItem(int orderItemId);
+    /** Finds the compensating entry movement already recorded for an order item. */
+    Optional<InventoryMovement> findEntryByOrderItem(int orderItemId);
 }

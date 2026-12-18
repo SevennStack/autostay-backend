@@ -56,6 +56,17 @@ public class Room {
         transitionTo(RoomStatus.OCCUPIED, now);
     }
 
+    /** Marks an occupied room as needing cleaning after checkout.
+     *
+     * @param now server timestamp for the status transition
+     */
+    public void markCleaning(Instant now) {
+        if (!active || status != RoomStatus.OCCUPIED) {
+            throw new ConflictException("room_not_occupied");
+        }
+        transitionTo(RoomStatus.CLEANING, now);
+    }
+
     /** Reserves an available room for a pending reservation.
      *
      * @param now server timestamp for the status transition
