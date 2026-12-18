@@ -84,6 +84,20 @@ public class DbStayRepository implements StayRepository {
 
     /** {@inheritDoc} */
     @Override
+    public Optional<StayCheckoutTarget> findForCheckout(int stayId) {
+        List<StayCheckoutTarget> stays = jdbcTemplate.query("""
+                SELECT s.id AS stay_id, s.room_id, r.branch_id, s.reservation_id, s.status
+                FROM stay s JOIN room r ON r.id = s.room_id
+                WHERE s.id = ?
+                """, CHECKOUT_TARGET_MAPPER, stayId);
+        if (stays.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(stays.getFirst());
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public boolean completeCheckout(int stayId, int userId, Instant checkOutAt) {
         return jdbcTemplate.update("""
                 UPDATE stay SET status = 'COMPLETED', check_out_user_id = ?, check_out_at = ?

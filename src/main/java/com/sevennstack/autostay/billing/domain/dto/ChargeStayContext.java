@@ -19,6 +19,12 @@ import java.time.Instant;
  * @param shiftPrice historical base shift price
  * @param overtimeHourlyRate historical overtime hourly rate
  * @param surchargePercentage surcharge percentage captured at check-in
+ * @param roomNumber number of the room occupied by the stay
+ * @param roomTypeName historical room-type display name
+ * @param stayShiftCode configured stay-shift code
+ * @param stayShiftName configured stay-shift display name
+ * @param plate customer's vehicle plate, when available
+ * @param anonymousCode customer's anonymous identifier, when available
  */
 public record ChargeStayContext(
         int stayId,
@@ -34,6 +40,12 @@ public record ChargeStayContext(
         int overtimeRoomTypeId,
         BigDecimal shiftPrice,
         BigDecimal overtimeHourlyRate,
-        BigDecimal surchargePercentage
+        BigDecimal surchargePercentage,
+        String roomNumber,
+        String roomTypeName,
+        String stayShiftCode,
+        String stayShiftName,
+        String plate,
+        String anonymousCode
 ) {
 }

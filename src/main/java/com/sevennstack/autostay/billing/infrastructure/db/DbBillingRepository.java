@@ -53,6 +53,24 @@ public class DbBillingRepository implements BillingRepository {
             JOIN cash_register_shift register_shift ON register_shift.id = c.cash_register_shift_id
             JOIN user_account cashier ON cashier.id = c.user_id
             """;
+    private static final String STAY_BILLING_SELECT = """
+            SELECT s.id, s.customer_id, r.branch_id, s.status, s.check_in_at, s.scheduled_end_at,
+                   s.stay_shift_id, r.room_type_id, base_rate.room_type_id AS rate_room_type_id,
+                   base_rate.stay_shift_id AS rate_stay_shift_id,
+                   extra_rate.room_type_id AS overtime_room_type_id,
+                   base_rate.amount AS shift_price, extra_rate.hourly_amount AS overtime_hourly_rate,
+                   s.surcharge_percentage, r.number AS room_number, room_type.name AS room_type_name,
+                   stay_shift.code AS stay_shift_code, stay_shift.name AS stay_shift_name,
+                   customer.license_plate, customer.anonymous_code
+            FROM stay s
+            JOIN room r ON r.id = s.room_id
+            JOIN rate base_rate ON base_rate.id = s.rate_id
+            JOIN overtime_rate extra_rate ON extra_rate.id = s.overtime_rate_id
+            JOIN room_type ON room_type.id = base_rate.room_type_id
+            JOIN stay_shift ON stay_shift.id = s.stay_shift_id
+            JOIN customer ON customer.id = s.customer_id
+            WHERE s.id = ?
+            """;
     private static final RowMapper<ChargeRecord> CHARGE_MAPPER = new RowMapper<>() {
         /** Maps the persisted charge and room projection. */
         @Override
@@ -75,6 +93,19 @@ public class DbBillingRepository implements BillingRepository {
             return new ChargePaymentDetails(row.getInt("id"), row.getString("method_name"),
                     row.getBigDecimal("amount"), row.getBoolean("voided"),
                     row.getTimestamp("paid_at").toInstant());
+        }
+    };
+    private static final RowMapper<ChargeResult> ISSUED_CHARGE_RESULT_MAPPER = new RowMapper<>() {
+        /** {@inheritDoc} */
+        @Override
+        public ChargeResult mapRow(ResultSet row, int rowNumber) throws SQLException {
+            return new ChargeResult(row.getInt("id"), row.getString("receipt_number"),
+                    row.getInt("stay_id"), row.getTimestamp("charged_at").toInstant(),
+                    row.getBigDecimal("shift_price"), row.getInt("overtime_minutes"),
+                    row.getInt("overtime_intervals"), row.getBigDecimal("overtime_charge"),
+                    row.getBigDecimal("consumption_amount"), null,
+                    row.getBigDecimal("discount_percentage"), row.getBigDecimal("discount_amount"),
+                    row.getBigDecimal("applied_deposit"), row.getBigDecimal("total"));
         }
     };
 
@@ -155,24 +186,23 @@ public class DbBillingRepository implements BillingRepository {
      */
     @Override
     public Optional<ChargeStayContext> findStayForCharge(int stayId) {
-        List<ChargeStayContext> contexts = jdbcTemplate.query("""
-                SELECT s.id, s.customer_id, r.branch_id, s.status, s.check_in_at, s.scheduled_end_at,
-                       s.stay_shift_id, r.room_type_id, base_rate.room_type_id AS rate_room_type_id,
-                       base_rate.stay_shift_id AS rate_stay_shift_id,
-                       extra_rate.room_type_id AS overtime_room_type_id,
-                       base_rate.amount AS shift_price, extra_rate.hourly_amount AS overtime_hourly_rate,
-                       s.surcharge_percentage
-                FROM stay s
-                JOIN room r ON r.id = s.room_id
-                JOIN rate base_rate ON base_rate.id = s.rate_id
-                JOIN overtime_rate extra_rate ON extra_rate.id = s.overtime_rate_id
-                WHERE s.id = ?
-                FOR UPDATE OF s
-                """, this::mapChargeStayContext, stayId);
+        List<ChargeStayContext> contexts = jdbcTemplate.query(
+                STAY_BILLING_SELECT + " FOR UPDATE OF s", this::mapChargeStayContext, stayId);
         if (contexts.isEmpty()) {
             return Optional.empty();
         }
         return Optional.of(contexts.get(0));
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<ChargeStayContext> findStayForPreview(int stayId) {
+        List<ChargeStayContext> contexts = jdbcTemplate.query(STAY_BILLING_SELECT,
+                this::mapChargeStayContext, stayId);
+        if (contexts.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(contexts.getFirst());
     }
 
     /** Locks an open register shift owned by the authenticated cashier at the stay's branch.
@@ -199,13 +229,37 @@ public class DbBillingRepository implements BillingRepository {
      * @return whether an issued charge exists
      */
     @Override
-    public boolean hasIssuedCharge(int stayId) {
+    public boolean hasIssuedCharge(int stayId, int branchId) {
         Boolean issuedChargeExists = jdbcTemplate.queryForObject("""
                 SELECT EXISTS (
-                    SELECT 1 FROM charge WHERE stay_id = ? AND status = 'ISSUED'
+                    SELECT 1
+                    FROM charge
+                    JOIN stay ON stay.id = charge.stay_id
+                    JOIN room ON room.id = stay.room_id
+                    WHERE charge.stay_id = ? AND room.branch_id = ? AND charge.status = 'ISSUED'
                 )
-                """, Boolean.class, stayId);
+                """, Boolean.class, stayId, branchId);
         return Objects.requireNonNull(issuedChargeExists, "issued charge check must not be null");
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<ChargeResult> findIssuedChargeForStay(int stayId, int branchId) {
+        List<ChargeResult> charges = jdbcTemplate.query("""
+                SELECT charge.id, charge.receipt_number, charge.stay_id, charge.charged_at,
+                       charge.shift_price, charge.overtime_minutes, charge.overtime_intervals,
+                       charge.overtime_charge, charge.consumption_amount, charge.discount_percentage,
+                       charge.discount_amount, charge.applied_deposit, charge.total
+                FROM charge
+                JOIN stay ON stay.id = charge.stay_id
+                JOIN room ON room.id = stay.room_id
+                WHERE charge.stay_id = ? AND room.branch_id = ? AND charge.status = 'ISSUED'
+                FOR UPDATE OF charge
+                """, ISSUED_CHARGE_RESULT_MAPPER, stayId, branchId);
+        if (charges.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(charges.getFirst());
     }
 
     /** Stores the charge breakdown and returns the generated charge identifier.
@@ -359,7 +413,10 @@ public class DbBillingRepository implements BillingRepository {
                 row.getTimestamp("scheduled_end_at").toInstant(), row.getInt("stay_shift_id"),
                 row.getInt("room_type_id"), row.getInt("rate_room_type_id"), row.getInt("rate_stay_shift_id"),
                 row.getInt("overtime_room_type_id"), row.getBigDecimal("shift_price"),
-                row.getBigDecimal("overtime_hourly_rate"), row.getBigDecimal("surcharge_percentage"));
+                row.getBigDecimal("overtime_hourly_rate"), row.getBigDecimal("surcharge_percentage"),
+                row.getString("room_number"), row.getString("room_type_name"),
+                row.getString("stay_shift_code"), row.getString("stay_shift_name"),
+                row.getString("license_plate"), row.getString("anonymous_code"));
     }
 
     /** Returns the required setting or fails instead of applying an implicit default.

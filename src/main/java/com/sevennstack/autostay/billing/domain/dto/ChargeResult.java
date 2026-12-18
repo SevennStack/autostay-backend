@@ -14,7 +14,7 @@ import java.time.Instant;
  * @param overtimeIntervals billable overtime intervals
  * @param overtimeCharge total overtime amount
  * @param consumptionAmount backend-calculated consumption amount
- * @param visitCount eligible monthly visits including the current stay
+ * @param visitCount eligible monthly visits including the current stay, or null when loaded from storage
  * @param discountPercentage applied monthly visit discount percentage
  * @param discountAmount discount amount applied to lodging only
  * @param appliedDeposit reservation deposit applied to the charge
@@ -30,7 +30,7 @@ public record ChargeResult(
         int overtimeIntervals,
         BigDecimal overtimeCharge,
         BigDecimal consumptionAmount,
-        long visitCount,
+        Long visitCount,
         BigDecimal discountPercentage,
         BigDecimal discountAmount,
         BigDecimal appliedDeposit,

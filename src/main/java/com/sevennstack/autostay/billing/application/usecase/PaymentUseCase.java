@@ -114,6 +114,25 @@ public class PaymentUseCase {
         return createResult(payment, target.receiptNumber(), balanceDue);
     }
 
+    /** Reads the remaining balance without locking a charge for the optional checkout amount default.
+     *
+     * @param actor authenticated receptionist assigned to the charge's branch
+     * @param chargeId charge identifier
+     * @return balance after all non-voided payments
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal getChargeBalance(AuthenticatedUser actor, int chargeId) {
+        requireReceptionist(actor);
+        validateIdentifier(chargeId, "charge_id_invalid");
+        Optional<ChargePaymentTarget> chargeTarget = paymentRepository.findCharge(chargeId);
+        if (chargeTarget.isEmpty()) {
+            throw new ResourceNotFoundException("charge_not_found");
+        }
+        ChargePaymentTarget target = chargeTarget.get();
+        validateChargeTarget(target, actor, true);
+        return calculateBalance(target.total(), paymentRepository.sumPaymentsForCharge(chargeId));
+    }
+
     /** Records an installment against the pending reservation deposit.
      *
      * @param actor authenticated receptionist assigned to the open register
@@ -275,6 +294,36 @@ public class PaymentUseCase {
             netDeposit = netDeposit.add(remainingAmount);
         }
         if (netDeposit.compareTo(target.depositAmount()) > 0) {
+            throw new ConflictException("reservation_deposit_balance_inconsistent");
+        }
+        return netDeposit;
+    }
+
+    /** Reads the net deposit for a checkout preview without acquiring write locks.
+     *
+     * @param actor authenticated receptionist assigned to the reservation's branch
+     * @param reservationId fulfilled reservation identifier linked to the stay
+     * @return non-voided reservation payments less recorded refunds
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal getNetReservationDepositForPreview(AuthenticatedUser actor, int reservationId) {
+        requireReceptionist(actor);
+        validateIdentifier(reservationId, "reservation_id_invalid");
+        Optional<ReservationPaymentTarget> reservationTarget = paymentRepository.findReservation(reservationId);
+        if (reservationTarget.isEmpty()) {
+            throw new ResourceNotFoundException("reservation_not_found");
+        }
+        ReservationPaymentTarget target = reservationTarget.get();
+        requireTargetBranch(target.branchId(), actor);
+        if (!FULFILLED_RESERVATION_STATUS.equals(target.status())) {
+            throw new ConflictException("reservation_not_fulfilled");
+        }
+        if (target.depositAmount() == null || target.depositAmount().signum() < 0) {
+            throw new ConflictException("reservation_deposit_invalid");
+        }
+
+        BigDecimal netDeposit = paymentRepository.sumNetPaymentsForReservation(reservationId);
+        if (netDeposit.signum() < 0 || netDeposit.compareTo(target.depositAmount()) > 0) {
             throw new ConflictException("reservation_deposit_balance_inconsistent");
         }
         return netDeposit;
