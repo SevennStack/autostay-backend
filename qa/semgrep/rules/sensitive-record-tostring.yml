@@ -1,0 +1,24 @@
+rules:
+  - id: autostay.record-sensitive-without-tostring
+    languages: [java]
+    severity: WARNING
+    message: >-
+      El record `$R` tiene un componente sensible (`$F`: contrasena o placa) y no redefine toString().
+      El toString() por defecto imprime todos los componentes: cualquier log, excepcion o mensaje de
+      depuracion que lo incluya filtra la contrasena o la placa. LoginRequest, CreateUserRequest y
+      UpdateUserRequest ya lo redactan; hacer lo mismo. Criterios 2, 3 y 4 de EA-05.
+    metadata:
+      category: security
+      cwe: "CWE-532: Insertion of Sensitive Information into Log File"
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+    patterns:
+      - pattern: |
+          record $R(..., $T $F, ...) { ... }
+      - metavariable-regex:
+          metavariable: $F
+          regex: '(?i)^(password|currentPassword|newPassword|licensePlate|plate)$'
+      - pattern-not: |
+          record $R(...) { ... public String toString() { ... } ... }
+    paths:
+      include:
+        - "src/main/java/**"

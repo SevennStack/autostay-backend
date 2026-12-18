@@ -1,0 +1,24 @@
+rules:
+  - id: autostay.requestbody-without-valid
+    languages: [java]
+    severity: ERROR
+    message: >-
+      `$M` recibe un @RequestBody o @ModelAttribute sin @Valid: Bean Validation no se ejecuta y el servidor
+      acepta cualquier valor. Anadir @Valid (criterio 1 de EA-05: las entradas invalidas se rechazan en el servidor).
+    metadata:
+      category: security
+      cwe: "CWE-20: Improper Input Validation"
+      owasp: "A03:2021 - Injection"
+    patterns:
+      - pattern-either:
+          - pattern: $RET $M(..., @RequestBody $T $X, ...) { ... }
+          - pattern: $RET $M(..., @ModelAttribute $T $X, ...) { ... }
+      - pattern-not: $RET $M(..., @Valid @RequestBody $T $X, ...) { ... }
+      - pattern-not: $RET $M(..., @RequestBody @Valid $T $X, ...) { ... }
+      - pattern-not: $RET $M(..., @Valid @ModelAttribute $T $X, ...) { ... }
+      - pattern-not: $RET $M(..., @ModelAttribute @Valid $T $X, ...) { ... }
+      - pattern-not: $RET $M(..., @Valid @RequestBody(...) $T $X, ...) { ... }
+      - pattern-not: $RET $M(..., @RequestBody(...) @Valid $T $X, ...) { ... }
+    paths:
+      include:
+        - "src/main/java/**/controller/**"

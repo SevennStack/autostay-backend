@@ -66,7 +66,7 @@ SELECT c.relname AS tabla,
        EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal AND t.tgname LIKE 'trg\_%\_no\_delete') AS bloquea_delete
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public' AND c.relkind = 'r'
-  AND c.relname IN ('user_account','token_credential','branch','room','room_status_history','rate','overtime_rate','surcharge_day',
+  AND c.relname IN ('payment_refund','user_account','token_credential','branch','room','room_status_history','rate','overtime_rate','surcharge_day',
                     'system_configuration','payment_method','cash_register_shift','cash_register_reopening','reservation','stay',
                     'charge','payment','customer','customer_order','customer_order_item','product','inventory','inventory_movement',
                     'cleaning_task','fault_report','audit_log')
@@ -81,6 +81,18 @@ SELECT current_user AS usuario_de_la_sesion,
        (SELECT tableowner FROM pg_tables WHERE tablename = 'audit_log') AS duenio_de_audit_log,
        (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS es_superusuario,
        has_table_privilege(current_user, 'audit_log', 'TRUNCATE') AS puede_truncar_audit_log;
+
+\echo '== H-05  Enmascarado de placa en la BD: funcion y vista (la columna completa sigue en v_room_board)'
+SELECT fn_mask_license_plate('ABC123') AS placa_6_caracteres, fn_mask_license_plate('ABCDE') AS placa_5_caracteres,
+       fn_mask_license_plate('AB12') AS placa_4_caracteres;
+SELECT column_name FROM information_schema.columns WHERE table_name = 'v_room_board' AND column_name ~ 'plate' ORDER BY 1;
+
+\echo '== H-01  Cuentas sembradas por rol (V1, V23, V25): activas y con el mismo hash de clave'
+SELECT r.name AS rol, count(u.id) AS cuentas, count(DISTINCT u.password_hash) AS hashes_distintos
+FROM role r LEFT JOIN user_account u ON u.role_id = r.id AND u.active GROUP BY r.name ORDER BY 1;
+
+\echo '== C5  payment_refund: columnas de rastro (no hay motivo)'
+SELECT column_name FROM information_schema.columns WHERE table_name = 'payment_refund' ORDER BY ordinal_position;
 
 \echo '== H-13  Tarifas: versiones por tipo/turno (si una tarifa se edita el mismo dia, no aparece fila nueva)'
 SELECT room_type_id, stay_shift_id, count(*) AS versiones, max(valid_from) AS ultima_vigencia FROM rate

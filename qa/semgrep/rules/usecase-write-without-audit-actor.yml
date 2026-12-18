@@ -1,0 +1,35 @@
+rules:
+  - id: autostay.usecase-write-without-audit-actor
+    languages: [java]
+    severity: WARNING
+    message: >-
+      `$M` es transaccional y escribe con `$REPO.$W(...)` pero no llama a setCurrentUser(...). Los disparadores de
+      auditoria (V15) leen el actor de app.user_id; sin esa llamada la fila de audit_log queda con user_id NULL y
+      la bitacora no dice quien hizo el cambio (hallazgo H-04, criterio 5 de EA-05). Es el patron que ya siguen
+      PaymentUseCase, CashRegisterUseCase, StaysUseCase, OrdersUseCase y ReservationsUseCase. Si la tabla escrita
+      no esta auditada (user_account, branch, room, product...) el hallazgo es de cobertura, no de actor.
+    metadata:
+      category: security
+      cwe: "CWE-778: Insufficient Logging"
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+    patterns:
+      - pattern: |
+          @Transactional
+          public $RET $M(...) { ... $REPO.$W(...); ... }
+      - metavariable-regex:
+          metavariable: $REPO
+          regex: '(?i).*repository$'
+      - metavariable-regex:
+          metavariable: $W
+          regex: '^(create|save|insert|update|delete|void|cancel|close|reopen|record|refund|assign|deliver|adjust|complete|start|open|register|mark[A-Z]\w*|setStock|setMinimumStock|setActive|add[A-Z]\w*|change[A-Z]\w*)$'
+      - pattern-not: |
+          @Transactional
+          public $RET $M(...) { ... $CTX.setCurrentUser(...); ... }
+    paths:
+      include:
+        - "src/main/java/**/billing/application/usecase/**"
+        - "src/main/java/**/stays/application/usecase/**"
+        - "src/main/java/**/reservations/application/usecase/**"
+        - "src/main/java/**/orders/application/usecase/**"
+        - "src/main/java/**/pricing/application/usecase/**"
+        - "src/main/java/**/inventory/application/usecase/**"

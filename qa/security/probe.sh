@@ -122,6 +122,142 @@ req POST /api/admin/users "$ADMIN_TOKEN" '{"fullName":'
 req PATCH /api/branches "$ADMIN_TOKEN"
 req GET /api/no-existe "$ADMIN_TOKEN"
 
+section "H-01  Cuentas demo sembradas por V23/V25 con una clave publica (QA_DEMO_PASSWORD, la del repositorio)"
+declare -A DEMO_TOKEN
+if [[ -n "${QA_DEMO_PASSWORD:-}" ]]; then
+  for u in gerente gerente1 gerente2 recep1m recep2t camarera1a cocina1; do
+    code="$(curl -s -o "$TMP/body" -w '%{http_code}' --max-time 15 -X POST -H 'Content-Type: application/json' \
+      --data "{\"username\":\"$u\",\"password\":\"$QA_DEMO_PASSWORD\"}" "$BASE_URL/api/auth/login")"
+    printf 'login %-10s -> HTTP %s\n' "$u" "$code"
+    DEMO_TOKEN[$u]="$(token_of)"
+  done
+else
+  echo "(omitido: definir QA_DEMO_PASSWORD para probar las cuentas demo)"
+fi
+
+if [[ -n "${DEMO_TOKEN[recep1m]:-}" ]]; then
+  R1="${DEMO_TOKEN[recep1m]}"; M1="${DEMO_TOKEN[gerente1]}"; M2="${DEMO_TOKEN[gerente2]}"
+  HK="${DEMO_TOKEN[camarera1a]}"; KT="${DEMO_TOKEN[cocina1]}"
+
+  jget() { python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."):
+    d=d[int(k)] if k.isdigit() else d[k]
+print(d)' "$@"; }
+  first_available_room() { python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+r=[x for x in d["content"] if x["status"]=="AVAILABLE"]
+print(r[int(sys.argv[2])]["id"] if len(r)>int(sys.argv[2]) else "")' "$@"; }
+  auth() { curl -s --max-time 20 -H "Authorization: Bearer $1" "${@:2}"; }
+
+  section "Criterio 4/5  Flujo real: check-in con placa PQA1234, visibilidad por rol, check-out, anulacion del pago"
+  auth "$R1" -o "$TMP/board" "$BASE_URL/api/rooms?branchId=1&size=100"
+  ROOM="$(first_available_room "$TMP/board" 0)"
+  REGISTER="$(auth "$R1" "$BASE_URL/api/cash-registers/current" | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true)"
+  echo "habitacion libre: ${ROOM:-ninguna}   caja abierta de recep1m: ${REGISTER:-ninguna}"
+  req POST /api/stays/check-in "$R1" "{\"roomId\":$ROOM,\"stayShiftId\":1,\"licensePlate\":\"PQA1234\"}"
+  STAY="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["stayId"])' "$TMP/body" 2>/dev/null || true)"
+  for who in R1 M1 M2 HK KT; do
+    tok="${!who}"
+    code="$(curl -s -o "$TMP/board" -w '%{http_code}' --max-time 15 -H "Authorization: Bearer $tok" "$BASE_URL/api/rooms?branchId=1&size=100")"
+    plate="$(python3 -I -c 'import json,sys
+try:
+    d=json.load(open(sys.argv[1])); r=[x["stay"]["plate"] for x in d["content"] if x["id"]==int(sys.argv[2]) and x.get("stay")]
+    print(r[0] if r else "-")
+except Exception:
+    print("(sin cuerpo)")' "$TMP/board" "$ROOM")"
+    printf '%-3s tablero de la habitacion %s -> HTTP %s  placa visible: %s\n' "$who" "$ROOM" "$code" "$plate"
+  done
+  echo "# vista previa del check-out: placa completa solo para la Recepcionista"
+  for who in R1 M1 HK KT; do
+    tok="${!who}"
+    code="$(curl -s -o "$TMP/body" -w '%{http_code}' --max-time 15 -H "Authorization: Bearer $tok" "$BASE_URL/api/stays/$STAY/checkout-preview")"
+    printf '%-3s GET /api/stays/%s/checkout-preview -> HTTP %s  %s\n' "$who" "$STAY" "$code" "$(python3 -I -c 'import json,sys
+try: print("plate=" + str(json.load(open(sys.argv[1])).get("plate")))
+except Exception: print("")' "$TMP/body")"
+  done
+  req POST "/api/stays/$STAY/check-out" "$R1" '{"paymentMethodCode":"CASH"}'
+  auth "$R1" -o "$TMP/charges" "$BASE_URL/api/charges?size=1"
+  CHARGE="$(jget "$TMP/charges" content.0.chargeId 2>/dev/null || true)"; PAYMENT="$(jget "$TMP/charges" content.0.payments.0.paymentId 2>/dev/null || true)"
+  echo "cargo $CHARGE, pago $PAYMENT"
+  echo "# otro rol/sucursal intentando anular ese pago (esperado 403/404, nunca 200)"
+  req POST "/api/payments/$PAYMENT/void" "$HK"
+  req POST "/api/payments/$PAYMENT/void" "${DEMO_TOKEN[recep2t]}"
+  echo "# H-16: la recepcionista anula el pago del check-out sin motivo (el endpoint no recibe cuerpo)"
+  req POST "/api/payments/$PAYMENT/void" "$R1"
+  auth "$R1" -o "$TMP/charges" "$BASE_URL/api/charges?size=1"
+  python3 -I -c 'import json,sys
+c=json.load(open(sys.argv[1]))["content"][0]
+print("tras anular: cargo", c["status"], "| saldo pendiente", c["balanceDue"], "| pago anulado", c["payments"][0]["voided"])' "$TMP/charges"
+  echo "# H-16: intentar cobrar el saldo pendiente (esperado: ya no se puede, la estancia esta COMPLETED)"
+  req POST "/api/payments/charges/$CHARGE" "$R1" "{\"amount\":1,\"paymentMethodCode\":\"CASH\",\"cashRegisterShiftId\":$REGISTER}"
+  echo "# H-17: segundo intento de anulacion por la recepcionista de otra sucursal sobre el pago ya anulado (409 antes del 403 = oraculo)"
+  req POST "/api/payments/$PAYMENT/void" "${DEMO_TOKEN[recep2t]}"
+  req POST "/api/payments/999999/void" "${DEMO_TOKEN[recep2t]}"
+  echo "# las placas completas tambien salen de /api/reservations (Recepcionista y Gerente)"
+  req GET /api/reservations "$R1"
+  req GET /api/reservations "$HK"
+  req GET /api/reservations "$KT"
+
+  section "Criterio 2  Rol equivocado con cuentas reales (esperado 403)"
+  for p in /api/cash-registers /api/charges /api/orders /api/admin/users /api/admin/inventory /api/cleaning-tasks /api/kitchen/orders; do
+    req GET "$p" "$HK"
+  done
+  req GET /api/cleaning-tasks/mine "$R1"
+  req GET /api/kitchen/orders "$R1"
+  req POST /api/payments/999999/void "$HK"
+  req POST /api/payments/999999/void "$KT"
+
+  section "H-17  Caja: el rol se valida despues de buscar el registro (403 si existe, 404 si no)"
+  req GET /api/cash-registers/999999 "$HK"
+  req GET /api/cash-registers/1 "$HK"
+  req POST /api/cash-registers/999999/close "$KT" '{"declaredCash":0}'
+
+  section "Sucursales: gerente de la sucursal 2 (tablero de otra sucursal: 200 por diseno; caja/cobros/reservas: solo los de SU sucursal)"
+  req GET "/api/rooms?branchId=1" "$M2"
+  req GET /api/cash-registers "$M2"
+  req GET /api/charges "$M2"
+  req GET /api/reservations "$M2"
+
+  section "H-11 / H-14  Errores con token valido (esperado 404/405/4xx; un 401 indica error de despacho enmascarado)"
+  req GET /api/no-such-route "$R1"
+  req PATCH /api/branches "$R1" '{}'
+  req POST /api/pricing/quote "$R1" '{"roomTypeId":1,"stayShiftId":1,"checkIn":"+999999999-12-31T23:00:00","checkOut":"+999999999-12-31T23:30:00"}'
+
+  section "Criterio 2/3  Credenciales solo por cabecera: ?access_token= y cookie (esperado 401)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$BASE_URL/api/rooms/events?access_token=${R1}")"; printf 'GET /api/rooms/events?access_token=...  -> HTTP %s\n' "$code"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H "Cookie: Authorization=Bearer ${R1}" "$BASE_URL/api/auth/me")"; printf 'GET /api/auth/me con cookie              -> HTTP %s\n' "$code"
+
+  section "H-18  SSE: tope global de conexiones (100) sin limite por usuario"
+  codes_file="$TMP/sse.codes"; : > "$codes_file"
+  for i in $(seq 100); do
+    ( curl -s -o /dev/null -m 30 -w '%{http_code}\n' -H "Authorization: Bearer $R1" -H 'Accept: text/event-stream' \
+        "$BASE_URL/api/rooms/events?branchId=1" >> "$codes_file" ) &
+  done
+  sleep 10
+  code="$(curl -s -o /dev/null -m 8 -w '%{http_code}' -H "Authorization: Bearer $M1" -H 'Accept: text/event-stream' "$BASE_URL/api/rooms/events?branchId=1")"
+  printf 'otro usuario (gerente1) con 100 flujos abiertos de recep1m -> HTTP %s  (409 = una sola cuenta agota el canal)\n' "$code"
+  wait
+  echo "flujos de recep1m: $(sort "$codes_file" | uniq -c | tr '\n' ' ')"
+
+  section "H-19  Reserva a anos vista bloquea la habitacion (en el stack desechable)"
+  auth "$R1" -o "$TMP/board" "$BASE_URL/api/rooms?branchId=1&size=100"
+  ROOM2="$(first_available_room "$TMP/board" 0)"
+  if [[ -n "${ROOM2:-}" && -n "${REGISTER:-}" ]]; then
+    req POST /api/reservations "$R1" "{\"roomId\":$ROOM2,\"stayShiftId\":1,\"expectedArrivalAt\":\"2100-01-01T10:00:00Z\",\"anonymousCode\":\"QAPROBE0001\",\"paymentMethodCode\":\"CASH\",\"cashRegisterShiftId\":$REGISTER}"
+    auth "$R1" -o "$TMP/board" "$BASE_URL/api/rooms?branchId=1&size=100"
+    python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1])); room=int(sys.argv[2])
+print("estado de la habitacion", room, "tras reservar para 2100-01-01:", next(x["status"] for x in d["content"] if x["id"]==room))' "$TMP/board" "$ROOM2"
+  else
+    echo "(sin habitacion libre o sin caja abierta)"
+  fi
+  echo "# H-20: anonymousCode acepta marcado HTML (check-in en otra habitacion libre)"
+  auth "$R1" -o "$TMP/board" "$BASE_URL/api/rooms?branchId=1&size=100"
+  ROOM3="$(first_available_room "$TMP/board" 0)"
+  [[ -n "${ROOM3:-}" ]] && req POST /api/stays/check-in "$R1" "{\"roomId\":$ROOM3,\"stayShiftId\":1,\"anonymousCode\":\"<b>x</b>\"}"
+fi
+
 section "H-06  Sin limite por IP: 12 logins fallidos seguidos a un usuario inexistente"
 codes=""; for _ in $(seq 12); do
   codes+="$(curl -s -o /dev/null -w '%{http_code} ' --max-time 15 -X POST -H 'Content-Type: application/json' \

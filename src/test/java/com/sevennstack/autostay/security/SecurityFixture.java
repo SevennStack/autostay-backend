@@ -46,6 +46,16 @@ final class SecurityFixture {
         return tokens;
     }
 
+    /** Extra account of the given role in another branch; returns its bearer token. */
+    static String addUserAndLogin(JdbcTemplate jdbc, PasswordHashService passwords, MockMvc mvc, Role role,
+            int branchId, String username) throws Exception {
+        jdbc.update("""
+                INSERT INTO user_account (full_name, username, password_hash, role_id, branch_id)
+                SELECT ?, ?, ?, id, ? FROM role WHERE name = ?
+                """, "Fictional " + username, username, passwords.hash(PASSWORD), branchId, role.getName());
+        return login(mvc, username);
+    }
+
     static String login(MockMvc mvc, String username) throws Exception {
         String body = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"" + username + "\",\"password\":\"" + PASSWORD + "\"}"))

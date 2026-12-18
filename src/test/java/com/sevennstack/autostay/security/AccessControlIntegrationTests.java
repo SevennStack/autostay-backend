@@ -12,6 +12,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -44,11 +45,40 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AccessControlIntegrationTests {
     private static final long MISSING_ID = 999_999L;
+    // Valid bodies for endpoints whose URL rule is only authenticated(): bean validation runs before the use case,
+    // so an empty body would answer 400 to a role that must be answered 403. Ids point to nothing (no side effects).
+    private static final String PASSWORD_BODY = "{\"currentPassword\":\"" + java.util.UUID.randomUUID()
+            + "\",\"newPassword\":\"" + java.util.UUID.randomUUID() + "\"}";
+    private static final String CHECK_IN_BODY = "{\"roomId\":999999,\"stayShiftId\":999999,\"anonymousCode\":\"QA0000000001\"}";
+    private static final String CHECK_OUT_BODY = "{\"paymentMethodCode\":\"CASH\"}";
+    private static final String RESERVATION_QUOTE_BODY = "{\"roomId\":999999,\"stayShiftId\":999999,\"expectedArrivalAt\":\"2030-01-01T10:00:00Z\"}";
+    private static final String RESERVATION_BODY = "{\"roomId\":999999,\"stayShiftId\":999999,\"expectedArrivalAt\":\"2030-01-01T10:00:00Z\","
+            + "\"anonymousCode\":\"QA0000000001\",\"paymentMethodCode\":\"CASH\",\"cashRegisterShiftId\":999999}";
+    private static final String CANCEL_BODY = "{\"refundDeposit\":false}";
+    private static final String OPEN_REGISTER_BODY = "{\"staffShiftId\":999999,\"openingAmount\":0}";
+    private static final String CLOSE_REGISTER_BODY = "{\"declaredCash\":0}";
+    private static final String REOPEN_REGISTER_BODY = "{\"reason\":\"QA access matrix\"}";
+    private static final String PAYMENT_BODY = "{\"amount\":1,\"paymentMethodCode\":\"CASH\",\"cashRegisterShiftId\":999999}";
     private static final String QUOTE_BODY =
             "{\"roomTypeId\":1,\"stayShiftId\":1,\"checkIn\":\"2026-12-10T09:00:00\",\"checkOut\":\"2026-12-10T12:40:00\"}";
     private static final Set<Role> ANY_ROLE = EnumSet.allOf(Role.class);
     private static final Set<Role> ADMIN_ONLY = EnumSet.of(Role.ADMINISTRATOR);
     private static final Set<Role> READERS = EnumSet.of(Role.ADMINISTRATOR, Role.MANAGER, Role.RECEPTIONIST);
+    private static final Set<Role> RECEPTIONIST_ONLY = EnumSet.of(Role.RECEPTIONIST);
+    private static final Set<Role> MANAGER_ONLY = EnumSet.of(Role.MANAGER);
+    private static final Set<Role> HOUSEKEEPER_ONLY = EnumSet.of(Role.HOUSEKEEPER);
+    private static final Set<Role> KITCHEN_ONLY = EnumSet.of(Role.KITCHEN);
+    private static final Set<Role> RECEPTIONIST_OR_MANAGER = EnumSet.of(Role.RECEPTIONIST, Role.MANAGER);
+    private static final Set<Role> CATALOG_READERS = EnumSet.of(Role.ADMINISTRATOR, Role.RECEPTIONIST, Role.KITCHEN);
+
+    /**
+     * H-17: these use cases load the register (404 / row lock) BEFORE checking the caller's role, so a role with no
+     * business there (Administrator, Housekeeper, Kitchen) gets 404 for ids that do not exist and 403 for ids that
+     * do: an existence oracle, and a row lock taken before authorizing on close. No data leaks. The default run
+     * tolerates 403 or 404 for them; the strict 403 expectation lives in the gap test (-Dqa.knownGaps=true).
+     */
+    private static final Set<String> ROLE_CHECKED_AFTER_LOOKUP = Set.of("GET /api/cash-registers/{id}",
+            "GET /api/cash-registers/{id}/summary", "POST /api/cash-registers/{id}/close");
 
     /** Endpoints that are public or alter the caller's own token, handled outside the shared-token matrix. */
     private static final Set<String> SPECIAL = Set.of("POST /api/auth/login", "POST /api/auth/logout");
@@ -100,7 +130,79 @@ class AccessControlIntegrationTests {
             new Endpoint("PUT", "/api/admin/rates/room-types/{roomTypeId}", "{}", ADMIN_ONLY),
             // Only covered by anyRequest().authenticated(): the role check lives in PricingUseCase. A valid body is
             // needed here, otherwise bean validation answers 400 before the use case can say 403.
-            new Endpoint("POST", "/api/pricing/quote", QUOTE_BODY, READERS));
+            new Endpoint("POST", "/api/pricing/quote", QUOTE_BODY, READERS),
+            // identity
+            new Endpoint("POST", "/api/auth/password", PASSWORD_BODY, ANY_ROLE),
+            // admin: inventory, product catalog, settings (URL rule: /api/admin/** is ADMINISTRATOR only)
+            new Endpoint("GET", "/api/admin/inventory", null, ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/inventory/alerts", null, ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/inventory/movements", null, ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/inventory/{branchId}/{productId}", null, ADMIN_ONLY),
+            new Endpoint("POST", "/api/admin/inventory/{branchId}/{productId}", "{}", ADMIN_ONLY),
+            new Endpoint("POST", "/api/admin/inventory/{branchId}/{productId}/adjustments", "{}", ADMIN_ONLY),
+            new Endpoint("POST", "/api/admin/inventory/{branchId}/{productId}/entries", "{}", ADMIN_ONLY),
+            new Endpoint("PUT", "/api/admin/inventory/{branchId}/{productId}/minimum", "{}", ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/product-categories", null, ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/product-categories/{id}", null, ADMIN_ONLY),
+            new Endpoint("POST", "/api/admin/product-categories", "{}", ADMIN_ONLY),
+            new Endpoint("PUT", "/api/admin/product-categories/{id}", "{}", ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/products", null, ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/products/{id}", null, ADMIN_ONLY),
+            new Endpoint("POST", "/api/admin/products", "{}", ADMIN_ONLY),
+            new Endpoint("PUT", "/api/admin/products/{id}", "{}", ADMIN_ONLY),
+            new Endpoint("PATCH", "/api/admin/products/{id}/active", "{}", ADMIN_ONLY),
+            new Endpoint("GET", "/api/admin/settings", null, ADMIN_ONLY),
+            // shifts, payment methods, catalog
+            new Endpoint("GET", "/api/stay-shifts", null, READERS),
+            new Endpoint("GET", "/api/staff-shifts", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("GET", "/api/payment-methods", null, READERS),
+            new Endpoint("GET", "/api/catalog/products", null, CATALOG_READERS),
+            // stays
+            new Endpoint("POST", "/api/stays/check-in", CHECK_IN_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("POST", "/api/stays/{stayId}/check-out", CHECK_OUT_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/stays/{stayId}/checkout-preview", null, RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/stays/{stayId}/orders", null, RECEPTIONIST_ONLY),
+            // reservations (URL rule: authenticated only; the use case decides)
+            new Endpoint("POST", "/api/reservations/quote", RESERVATION_QUOTE_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("POST", "/api/reservations", RESERVATION_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/reservations", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("GET", "/api/reservations/{id}", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("POST", "/api/reservations/{id}/cancel", CANCEL_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("POST", "/api/reservations/{id}/check-in", null, RECEPTIONIST_ONLY),
+            // cash registers, charges, payments (URL rule: authenticated only)
+            new Endpoint("POST", "/api/cash-registers", OPEN_REGISTER_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/cash-registers/current", null, RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/cash-registers", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("GET", "/api/cash-registers/{id}", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("GET", "/api/cash-registers/{id}/summary", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("POST", "/api/cash-registers/{id}/close", CLOSE_REGISTER_BODY, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("POST", "/api/cash-registers/{id}/reopen", REOPEN_REGISTER_BODY, MANAGER_ONLY),
+            new Endpoint("GET", "/api/charges", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("GET", "/api/charges/{chargeId}", null, RECEPTIONIST_OR_MANAGER),
+            new Endpoint("POST", "/api/payments/charges/{chargeId}", PAYMENT_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("POST", "/api/payments/reservations/{reservationId}", PAYMENT_BODY, RECEPTIONIST_ONLY),
+            new Endpoint("POST", "/api/payments/{paymentId}/void", null, RECEPTIONIST_OR_MANAGER),
+            // orders and kitchen (URL rules: receptionist / kitchen)
+            new Endpoint("POST", "/api/orders", "{}", RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/orders", null, RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/orders/{orderId}", null, RECEPTIONIST_ONLY),
+            new Endpoint("POST", "/api/orders/{orderId}/cancel", null, RECEPTIONIST_ONLY),
+            new Endpoint("GET", "/api/kitchen/orders", null, KITCHEN_ONLY),
+            new Endpoint("PATCH", "/api/kitchen/orders/{orderId}/status", "{}", KITCHEN_ONLY),
+            // housekeeping (URL rules: housekeeper / manager)
+            new Endpoint("GET", "/api/cleaning-tasks/mine", null, HOUSEKEEPER_ONLY),
+            new Endpoint("GET", "/api/housekeeping/rooms", null, HOUSEKEEPER_ONLY),
+            new Endpoint("GET", "/api/fault-reports/mine", null, HOUSEKEEPER_ONLY),
+            new Endpoint("POST", "/api/cleaning-tasks/{id}/start", null, HOUSEKEEPER_ONLY),
+            new Endpoint("POST", "/api/cleaning-tasks/{id}/complete", null, HOUSEKEEPER_ONLY),
+            new Endpoint("POST", "/api/fault-reports", "{}", HOUSEKEEPER_ONLY),
+            new Endpoint("GET", "/api/cleaning-tasks", null, MANAGER_ONLY),
+            new Endpoint("GET", "/api/fault-reports", null, MANAGER_ONLY),
+            new Endpoint("GET", "/api/housekeepers", null, MANAGER_ONLY),
+            new Endpoint("PATCH", "/api/cleaning-tasks/{id}/assignee", "{}", MANAGER_ONLY),
+            new Endpoint("PATCH", "/api/fault-reports/{id}/status", "{}", MANAGER_ONLY),
+            // real-time board (SSE). Roles M and R only
+            new Endpoint("GET", "/api/rooms/events", null, RECEPTIONIST_OR_MANAGER));
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -122,9 +224,10 @@ class AccessControlIntegrationTests {
         return ENDPOINTS.stream().flatMap(e -> Stream.of(Role.values()).map(r -> Arguments.of(r, e)));
     }
 
-    static Stream<Arguments> roleByReaderHead() {
-        return Stream.of("/api/rooms", "/api/branches", "/api/room-types")
-                .flatMap(p -> Stream.of(Role.values()).map(r -> Arguments.of(r, p)));
+    static Stream<Arguments> deniedRoleByGetEndpoint() {
+        return ENDPOINTS.stream().filter(e -> e.method().equals("GET"))
+                .flatMap(e -> Stream.of(Role.values()).filter(r -> !e.allowed().contains(r))
+                        .map(r -> Arguments.of(r, e)));
     }
 
     @ParameterizedTest(name = "sin token: {0} -> 401")
@@ -143,7 +246,11 @@ class AccessControlIntegrationTests {
         if (endpoint.allowed().contains(role)) {
             assertThat(status).as("%s should reach %s", role, endpoint).isNotIn(401, 403).isLessThan(500);
         } else {
-            assertThat(status).as("%s must be denied on %s", role, endpoint).isEqualTo(403);
+            if (ROLE_CHECKED_AFTER_LOOKUP.contains(endpoint.key())) {
+                assertThat(status).as("%s must be denied on %s", role, endpoint).isIn(403, 404);
+            } else {
+                assertThat(status).as("%s must be denied on %s", role, endpoint).isEqualTo(403);
+            }
             // a denied role must not receive any data, only the error code
             assertThat(response.getContentAsString()).as("body for denied %s on %s", role, endpoint)
                     .doesNotContain("\"content\"", "\"fullName\"", "\"username\"");
@@ -151,18 +258,34 @@ class AccessControlIntegrationTests {
     }
 
     /**
-     * The URL rule for readers only matches GET. HEAD falls through to anyRequest().authenticated(), so the
-     * denial depends on the use case. This pins that the defence in depth really answers 403.
+     * Most URL rules only match GET. HEAD falls through to anyRequest().authenticated(), so the denial depends
+     * on the use case. This pins that the defence in depth answers 403 on every GET endpoint for every role
+     * that may not read it.
      */
     @ParameterizedTest(name = "HEAD {1} como {0}")
-    @MethodSource("roleByReaderHead")
-    void headRequestsAreDeniedLikeGetRequests(Role role, String path) throws Exception {
-        int status = send("HEAD", path, null, tokens.get(role)).getStatus();
-        if (READERS.contains(role)) {
-            assertThat(status).isNotIn(401, 403).isLessThan(500);
+    @MethodSource("deniedRoleByGetEndpoint")
+    void headRequestsAreDeniedLikeGetRequests(Role role, Endpoint endpoint) throws Exception {
+        MockHttpServletResponse response = send("HEAD", endpoint.path(), null, tokens.get(role));
+        if (ROLE_CHECKED_AFTER_LOOKUP.contains(endpoint.key())) {
+            assertThat(response.getStatus()).as("HEAD %s as %s", endpoint.template(), role).isIn(403, 404);
         } else {
-            assertThat(status).as("HEAD %s as %s", path, role).isEqualTo(403);
+            assertThat(response.getStatus()).as("HEAD %s as %s", endpoint.template(), role).isEqualTo(403);
         }
+    }
+
+    static Stream<Arguments> deniedRoleByLookupFirstEndpoint() {
+        return ENDPOINTS.stream().filter(e -> ROLE_CHECKED_AFTER_LOOKUP.contains(e.key()))
+                .flatMap(e -> Stream.of(Role.values()).filter(r -> !e.allowed().contains(r))
+                        .map(r -> Arguments.of(r, e)));
+    }
+
+    /** H-17: a role that may never touch cash registers must get 403 whether or not the id exists. */
+    @ParameterizedTest(name = "{0} en {1} (id inexistente) -> 403")
+    @MethodSource("deniedRoleByLookupFirstEndpoint")
+    @EnabledIfSystemProperty(named = "qa.knownGaps", matches = "true")
+    void gap_roleIsCheckedBeforeTheRecordIsLookedUp(Role role, Endpoint endpoint) throws Exception {
+        MockHttpServletResponse response = send(endpoint.method(), endpoint.path(), endpoint.body(), tokens.get(role));
+        assertThat(response.getStatus()).as("%s on %s", role, endpoint.template()).isEqualTo(403);
     }
 
     @Test
@@ -236,6 +359,12 @@ class AccessControlIntegrationTests {
 
     private MockHttpServletResponse send(String method, String path, String body, String token) throws Exception {
         MockHttpServletRequestBuilder builder = request(HttpMethod.valueOf(method), path);
+        if (path.startsWith("/api/rooms/events") && method.equals("GET")) {
+            // An allowed role would open a real SSE subscription that keeps polling the database (and later deadlocks
+            // with the TRUNCATE of other test classes). Asking for JSON gets 406 for allowed roles and 403 for denied ones.
+            // HEAD is only sent by roles that must be denied, and the use case answers 403 before any stream exists.
+            builder.accept(MediaType.APPLICATION_JSON);
+        }
         if (token != null) {
             builder.header(HttpHeaders.AUTHORIZATION, SecurityFixture.bearer(token));
         }

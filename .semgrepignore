@@ -20,3 +20,6 @@ db/script.sql
 
 # Salida temporal del workflow de CI
 semgrep-out/
+
+# Reglas propias y sus casos de prueba (contienen patrones vulnerables a proposito)
+qa/semgrep/rules/

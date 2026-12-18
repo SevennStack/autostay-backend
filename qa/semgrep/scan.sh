@@ -12,7 +12,7 @@
 #   EVIDENCE_DIR    carpeta de salida (por defecto docs/qa/evidence)
 set -euo pipefail
 
-SEMGREP_IMAGE="${SEMGREP_IMAGE:-semgrep/semgrep:1.188.0}"
+SEMGREP_IMAGE="${SEMGREP_IMAGE:-semgrep/semgrep:1.189.0}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPO_NAME="$(basename "$REPO_ROOT")"
 EVIDENCE_DIR="${EVIDENCE_DIR:-docs/qa/evidence}"
@@ -34,6 +34,9 @@ RULESETS=(
 
 CONFIG_ARGS=()
 for r in "${RULESETS[@]}"; do CONFIG_ARGS+=(--config "$r"); done
+# Reglas propias de AutoStay (criterios 1-5 de EA-05), cada una con su caso de prueba. Se validan con:
+#   semgrep scan --validate --config qa/semgrep/rules   y   semgrep test qa/semgrep/rules
+CONFIG_ARGS+=(--config qa/semgrep/rules)
 
 FAIL_ARGS=()
 if [[ "${SEMGREP_FAIL:-0}" == "1" ]]; then FAIL_ARGS+=(--error); fi

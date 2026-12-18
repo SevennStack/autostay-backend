@@ -190,7 +190,11 @@ class AuditTrailIntegrationTests {
 
     // ------------------------------------------------------------ known gaps (H-04): run with -Dqa.knownGaps=true
 
-    /** H-04: nothing in the backend calls set_config('app.user_id'), so the "who" is always NULL. */
+    /**
+     * H-04: BillingUseCase.createCharge never identifies the actor itself; the check-out flow does it (StaysUseCase,
+     * verified end to end in StayPaymentFlowSecurityIntegrationTests). Anything calling createCharge directly
+     * would leave audit_log.user_id NULL, because nothing enforces a non-NULL actor.
+     */
     @Test
     @EnabledIfSystemProperty(named = "qa.knownGaps", matches = "true")
     void gap_chargeCreatedThroughTheUseCaseRecordsTheActorInTheAuditLog() {
