@@ -132,6 +132,67 @@ public class InventoryUseCase {
                 -orderItem.quantity(), orderItemId, actor.userId(), now, null);
     }
 
+    /** Restores stock for a cancelled order item with an idempotent compensating ENTRY movement.
+     *
+     * @param actor authenticated receptionist who cancels the order
+     * @param orderItemId item whose original EXIT must be compensated
+     * @return existing or newly created compensating movement
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InventoryMovement returnForCancelledOrder(AuthenticatedUser actor, int orderItemId) {
+        if (actor == null || actor.role() != Role.RECEPTIONIST || actor.branchId() == null) {
+            throw new ForbiddenException();
+        }
+        if (orderItemId <= 0) {
+            throw new InvalidRequestException();
+        }
+
+        // Lock the order item so retries cannot create multiple stock returns for the same item.
+        var itemResult = inventoryMovementRepository.lockOrderItem(orderItemId);
+        if (itemResult.isEmpty()) {
+            throw new ResourceNotFoundException("order_item_not_found");
+        }
+        var orderItem = itemResult.get();
+        if (!Integer.valueOf(orderItem.branchId()).equals(actor.branchId())) {
+            throw new ForbiddenException();
+        }
+
+        var existingEntry = inventoryMovementRepository.findEntryByOrderItem(orderItemId);
+        if (existingEntry.isPresent()) {
+            var movement = existingEntry.get();
+            if (movement.productId() != orderItem.productId() || movement.branchId() != orderItem.branchId()
+                    || movement.quantity() != orderItem.quantity()) {
+                throw new ConflictException("order_item_changed");
+            }
+            return movement;
+        }
+        if (!orderItem.cancelable()) {
+            throw new ConflictException("order_not_active");
+        }
+
+        // Return only a quantity previously deducted for this exact order item.
+        var originalExit = inventoryMovementRepository.findExitByOrderItem(orderItemId);
+        if (originalExit.isEmpty()) {
+            throw new ConflictException("order_item_exit_not_found");
+        }
+        var exit = originalExit.get();
+        if (exit.productId() != orderItem.productId() || exit.branchId() != orderItem.branchId()
+                || exit.quantity() != -orderItem.quantity()) {
+            throw new ConflictException("order_item_changed");
+        }
+
+        StockItem stock = find(orderItem.branchId(), orderItem.productId(), true);
+        if ((long) stock.stock() + orderItem.quantity() > Integer.MAX_VALUE) {
+            throw new ConflictException("stock_limit_exceeded");
+        }
+        var now = clock.instant();
+        inventoryRepository.setStock(stock.branchId(), stock.productId(), stock.stock() + orderItem.quantity());
+        var movement = inventoryMovementRepository.create(stock.branchId(), stock.productId(), MovementType.ENTRY,
+                orderItem.quantity(), orderItemId, actor.userId(), now, "Cancelled order return");
+        inventoryRepository.reconcileAlerts(stock.branchId(), stock.productId(), now);
+        return movement;
+    }
+
     private InventoryQuery scope(AuthenticatedUser actor, InventoryQuery query, InventoryView view) {
         requireAdministrator(actor);
         if (query == null || query.view() != view) throw new InvalidRequestException();

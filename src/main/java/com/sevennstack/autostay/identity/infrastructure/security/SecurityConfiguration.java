@@ -44,6 +44,12 @@ public class SecurityConfiguration {
                     }
                     auth.requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                             .requestMatchers("/api/admin/**").hasRole("ADMINISTRATOR")
+                            .requestMatchers(HttpMethod.GET, "/api/catalog/products")
+                                .hasAnyRole("ADMINISTRATOR", "RECEPTIONIST", "KITCHEN")
+                            .requestMatchers(HttpMethod.POST, "/api/orders").hasRole("RECEPTIONIST")
+                            .requestMatchers("/api/orders/**", "/api/stays/*/orders").hasRole("RECEPTIONIST")
+                            .requestMatchers(HttpMethod.POST, "/api/stays/*/check-out").hasRole("RECEPTIONIST")
+                            .requestMatchers("/api/kitchen/**").hasRole("KITCHEN")
                             .requestMatchers(HttpMethod.GET, "/api/rooms/events").hasAnyRole("MANAGER", "RECEPTIONIST")
                             .requestMatchers(HttpMethod.GET, "/api/rooms", "/api/branches", "/api/room-types")
                                 .hasAnyRole("ADMINISTRATOR", "MANAGER", "RECEPTIONIST")

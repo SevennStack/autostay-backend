@@ -1,7 +1,9 @@
 package com.sevennstack.autostay.stays.domain.repository;
 
+import com.sevennstack.autostay.stays.domain.dto.StayCheckoutTarget;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Optional;
 
 /** Defines persistence operations for stays. */
 public interface StayRepository {
@@ -22,4 +24,20 @@ public interface StayRepository {
     int create(int roomId, int customerId, int stayShiftId, Integer reservationId, int checkInUserId,
             Instant checkInAt, Instant scheduledEndAt, int rateId, int overtimeRateId,
             BigDecimal surchargePercentage);
+
+    /** Locks a stay and loads its room, branch, and optional fulfilled reservation.
+     *
+     * @param stayId stay identifier
+     * @return the locked stay context, if present
+     */
+    Optional<StayCheckoutTarget> findForCheckoutForUpdate(int stayId);
+
+    /** Completes an active stay with its server-generated checkout time and actor.
+     *
+     * @param stayId stay identifier
+     * @param userId authenticated receptionist identifier
+     * @param checkOutAt server-generated checkout instant
+     * @return whether the active stay was completed
+     */
+    boolean completeCheckout(int stayId, int userId, Instant checkOutAt);
 }
