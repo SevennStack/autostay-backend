@@ -1,6 +1,8 @@
 package com.sevennstack.autostay.orders.application.usecase;
 
 import com.sevennstack.autostay.inventory.application.usecase.InventoryUseCase;
+import com.sevennstack.autostay.inventory.domain.dto.StockAlert;
+import com.sevennstack.autostay.orders.application.model.KitchenOrderStatusResult;
 import com.sevennstack.autostay.orders.domain.dto.OrderCommand;
 import com.sevennstack.autostay.orders.domain.dto.OrderDetails;
 import com.sevennstack.autostay.orders.domain.dto.OrderItemCommand;
@@ -124,6 +126,17 @@ public class OrdersUseCase {
         return orderRepository.findOrdersForStay(stayId);
     }
 
+    /** Lists orders in the authenticated receptionist's branch.
+     *
+     * @param actor authenticated receptionist
+     * @param status optional order status
+     * @return matching orders in chronological order
+     */
+    public List<OrderDetails> ordersForBranch(AuthenticatedUser actor, OrderStatus status) {
+        requireReceptionist(actor);
+        return orderRepository.findOrdersByBranch(actor.branchId(), status);
+    }
+
     /** Finds one order in the caller's branch.
      *
      * @param actor authenticated receptionist
@@ -154,10 +167,11 @@ public class OrdersUseCase {
      * @param actor authenticated kitchen user
      * @param orderId order identifier
      * @param requestedStatus requested next status
-     * @return updated order
+     * @return updated order and delivery-time stock alerts
      */
     @Transactional
-    public OrderDetails updateKitchenStatus(AuthenticatedUser actor, int orderId, OrderStatus requestedStatus) {
+    public KitchenOrderStatusResult updateKitchenStatus(AuthenticatedUser actor, int orderId,
+            OrderStatus requestedStatus) {
         requireKitchen(actor);
         validateIdentifier(orderId);
         if (requestedStatus == null) {
@@ -182,7 +196,16 @@ public class OrdersUseCase {
         if (!orderRepository.updateStatus(orderId, requestedStatus, deliveredBy, deliveredAt)) {
             throw new ConflictException("order_state_changed");
         }
-        return requireOrder(orderRepository.findOrder(orderId));
+        OrderDetails updatedOrder = requireOrder(orderRepository.findOrder(orderId));
+        List<StockAlert> lowStockAlerts = List.of();
+        if (delivering) {
+            List<Integer> productIds = new ArrayList<>();
+            for (OrderItemDetails item : updatedOrder.items()) {
+                productIds.add(item.productId());
+            }
+            lowStockAlerts = inventoryUseCase.currentLowStockAlertsForKitchen(actor, productIds);
+        }
+        return new KitchenOrderStatusResult(updatedOrder, lowStockAlerts);
     }
 
     /** Cancels an undelivered order and requests a compensating stock entry for every item.

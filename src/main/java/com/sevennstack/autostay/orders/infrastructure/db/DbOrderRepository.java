@@ -23,8 +23,8 @@ import org.springframework.stereotype.Repository;
 /** Persists orders and historical item prices in the existing V11 tables. */
 @Repository
 public class DbOrderRepository implements OrderRepository {
-    private static final String STATE_COLUMNS = "SELECT o.id, o.stay_id, r.branch_id, o.origin, o.status, "
-            + "o.ordered_at, o.delivered_by, o.delivered_at, o.charge_id "
+    private static final String STATE_COLUMNS = "SELECT o.id, o.stay_id, r.branch_id, r.number AS room_number, "
+            + "o.origin, o.status, o.ordered_at, o.delivered_by, o.delivered_at, o.charge_id "
             + "FROM customer_order o JOIN stay s ON s.id = o.stay_id JOIN room r ON r.id = s.room_id";
     private static final RowMapper<StayOrderTarget> STAY_MAPPER = new RowMapper<>() {
         /** Maps stay ownership and status for branch and lifecycle validation. */
@@ -38,6 +38,7 @@ public class DbOrderRepository implements OrderRepository {
         @Override
         public OrderState mapRow(ResultSet row, int rowNumber) throws SQLException {
             return new OrderState(row.getInt("id"), row.getInt("stay_id"), row.getInt("branch_id"),
+                    row.getString("room_number"),
                     OrderOrigin.valueOf(row.getString("origin")), OrderStatus.valueOf(row.getString("status")),
                     row.getObject("delivered_by", Integer.class), instant(row, "ordered_at"),
                     nullableInstant(row, "delivered_at"), row.getObject("charge_id", Integer.class));
@@ -143,6 +144,20 @@ public class DbOrderRepository implements OrderRepository {
 
     /** {@inheritDoc} */
     @Override
+    public List<OrderDetails> findOrdersByBranch(int branchId, OrderStatus status) {
+        String sql = STATE_COLUMNS + " WHERE r.branch_id = ?";
+        List<OrderState> states;
+        if (status == null) {
+            states = jdbcTemplate.query(sql + " ORDER BY o.ordered_at, o.id", ORDER_STATE_MAPPER, branchId);
+        } else {
+            states = jdbcTemplate.query(sql + " AND o.status = ? ORDER BY o.ordered_at, o.id",
+                    ORDER_STATE_MAPPER, branchId, status.name());
+        }
+        return details(states);
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public List<OrderDetails> findOpenOrders(int branchId) {
         List<OrderState> states = jdbcTemplate.query(STATE_COLUMNS + " WHERE r.branch_id = ? "
                 + "AND o.status IN ('PENDING', 'PREPARING') ORDER BY o.ordered_at, o.id",
@@ -205,7 +220,7 @@ public class DbOrderRepository implements OrderRepository {
         for (OrderItemDetails item : items) {
             total = total.add(item.subtotal());
         }
-        return new OrderDetails(state.id(), state.stayId(), state.origin(), state.status(), state.orderedAt(),
+        return new OrderDetails(state.id(), state.stayId(), state.roomNumber(), state.origin(), state.status(), state.orderedAt(),
                 state.deliveredBy(), state.deliveredAt(), state.chargeId(), items, total);
     }
 
