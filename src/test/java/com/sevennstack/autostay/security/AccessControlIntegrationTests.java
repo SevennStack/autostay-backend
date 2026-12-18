@@ -152,6 +152,11 @@ class AccessControlIntegrationTests {
             new Endpoint("PUT", "/api/admin/products/{id}", "{}", ADMIN_ONLY),
             new Endpoint("PATCH", "/api/admin/products/{id}/active", "{}", ADMIN_ONLY),
             new Endpoint("GET", "/api/admin/settings", null, ADMIN_ONLY),
+            // "{}" changes nothing: the administrator gets 400 invalid_request, every other role 403
+            new Endpoint("PUT", "/api/admin/settings", "{}", ADMIN_ONLY),
+            new Endpoint("POST", "/api/admin/settings", "{}", ADMIN_ONLY),
+            new Endpoint("PUT", "/api/admin/settings/{key}", "{}", ADMIN_ONLY),
+            new Endpoint("PATCH", "/api/admin/settings/{key}/active", "{}", ADMIN_ONLY),
             // shifts, payment methods, catalog
             new Endpoint("GET", "/api/stay-shifts", null, READERS),
             new Endpoint("GET", "/api/staff-shifts", null, RECEPTIONIST_OR_MANAGER),
