@@ -18,12 +18,26 @@ public interface PaymentRepository {
      */
     Optional<ChargePaymentTarget> findChargeForUpdate(int chargeId);
 
+    /** Reads charge and stay payment scope without acquiring write locks.
+     *
+     * @param chargeId charge identifier
+     * @return the charge payment target, if present
+     */
+    Optional<ChargePaymentTarget> findCharge(int chargeId);
+
     /** Locks a reservation while loading its branch and deposit limit.
      *
      * @param reservationId reservation identifier
      * @return the locked target, if present
      */
     Optional<ReservationPaymentTarget> findReservationForUpdate(int reservationId);
+
+    /** Reads reservation payment scope and deposit without locking the reservation.
+     *
+     * @param reservationId reservation identifier
+     * @return reservation payment target, if present
+     */
+    Optional<ReservationPaymentTarget> findReservation(int reservationId);
 
     /** Sums payments that still count against a charge.
      *
@@ -38,6 +52,13 @@ public interface PaymentRepository {
      * @return amount of non-voided payments
      */
     BigDecimal sumPaymentsForReservation(int reservationId);
+
+    /** Sums non-voided reservation payments less their recorded refunds without locking rows.
+     *
+     * @param reservationId reservation identifier
+     * @return net amount still held for the reservation
+     */
+    BigDecimal sumNetPaymentsForReservation(int reservationId);
 
     /** Locks and lists active payments linked to one reservation in identifier order.
      *

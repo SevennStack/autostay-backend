@@ -37,6 +37,13 @@ public interface BillingRepository {
      */
     Optional<ChargeStayContext> findStayForCharge(int stayId);
 
+    /** Loads the historical price context for a read-only checkout preview without locking the stay.
+     *
+     * @param stayId stay identifier
+     * @return the stay context, if it exists
+     */
+    Optional<ChargeStayContext> findStayForPreview(int stayId);
+
     /** Locks an open cash register shift assigned to the actor and branch.
      *
      * @param cashRegisterShiftId cash register shift identifier
@@ -49,9 +56,18 @@ public interface BillingRepository {
     /** Checks whether the stay already has an issued charge.
      *
      * @param stayId stay identifier
+     * @param branchId authenticated receptionist's branch
      * @return whether an issued charge exists
      */
-    boolean hasIssuedCharge(int stayId);
+    boolean hasIssuedCharge(int stayId, int branchId);
+
+    /** Loads the existing issued charge for a stay within its branch and locks the charge row.
+     *
+     * @param stayId stay identifier
+     * @param branchId authenticated receptionist's branch
+     * @return existing charge, if one is active
+     */
+    Optional<ChargeResult> findIssuedChargeForStay(int stayId, int branchId);
 
     /** Persists the calculated charge breakdown.
      *

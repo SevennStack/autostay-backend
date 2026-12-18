@@ -2,6 +2,8 @@ package com.sevennstack.autostay.billing.infrastructure.db;
 
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterQuery;
+import com.sevennstack.autostay.billing.domain.dto.CashRegisterReopeningDetails;
+import com.sevennstack.autostay.billing.domain.dto.CashPaymentMethodSummary;
 import com.sevennstack.autostay.billing.domain.dto.CashMovementSummary;
 import com.sevennstack.autostay.billing.domain.dto.StaffShiftDetails;
 import com.sevennstack.autostay.billing.domain.enums.CashRegisterSort;
@@ -16,7 +18,9 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -27,11 +31,13 @@ import org.springframework.stereotype.Repository;
 public class DbCashRegisterRepository implements CashRegisterRepository {
     private static final String SELECT_COLUMNS = """
             SELECT crs.id, crs.branch_id, crs.user_id, crs.staff_shift_id, ss.name AS staff_shift_name,
+                   cashier.full_name AS cashier_name,
                    ss.start_time, ss.end_time, crs.opened_at, crs.opening_amount, crs.status,
                    crs.closed_at, crs.closed_by, crs.expected_cash, crs.declared_cash, crs.difference,
                    crs.closing_comment
             FROM cash_register_shift crs
             JOIN staff_shift ss ON ss.id = crs.staff_shift_id
+            JOIN user_account cashier ON cashier.id = crs.user_id
             """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -57,7 +63,7 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
         if (matches.size() > 1) {
             throw new ConflictException("multiple_open_cash_registers");
         }
-        return Optional.of(matches.getFirst());
+        return Optional.of(withReopenings(matches).getFirst());
     }
 
     /** {@inheritDoc} */
@@ -97,7 +103,7 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
         parameters.add(query.offset());
         List<CashRegisterDetails> content = jdbcTemplate.query(SELECT_COLUMNS + where + order
                         + " LIMIT ? OFFSET ?", CASH_REGISTER_MAPPER, parameters.toArray());
-        return new PageResult<>(content, query.page(), query.size(), total);
+        return new PageResult<>(withReopenings(content), query.page(), query.size(), total);
     }
 
     /** {@inheritDoc} */
@@ -115,7 +121,7 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
     public Optional<CashRegisterDetails> findById(int id) {
         List<CashRegisterDetails> matches = jdbcTemplate.query(SELECT_COLUMNS + " WHERE crs.id = ?",
                 CASH_REGISTER_MAPPER, id);
-        return firstOrEmpty(matches);
+        return firstOrEmpty(withReopenings(matches));
     }
 
     /** {@inheritDoc} */
@@ -154,18 +160,45 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
     public Optional<CashRegisterDetails> findByIdForUpdate(int id) {
         List<CashRegisterDetails> matches = jdbcTemplate.query(SELECT_COLUMNS + " WHERE crs.id = ? FOR UPDATE OF crs",
                 CASH_REGISTER_MAPPER, id);
-        return firstOrEmpty(matches);
+        return firstOrEmpty(withReopenings(matches));
     }
 
     /** {@inheritDoc} */
     @Override
     public BigDecimal calculateExpectedCash(int cashRegisterShiftId) {
-        return calculateCashMovements(cashRegisterShiftId).expectedCash();
+        return calculateCashTotals(cashRegisterShiftId).expectedCash();
     }
 
     /** {@inheritDoc} */
     @Override
     public CashMovementSummary calculateCashMovements(int cashRegisterShiftId) {
+        CashMovementSummary totals = calculateCashTotals(cashRegisterShiftId);
+        List<CashPaymentMethodSummary> methodBreakdown = jdbcTemplate.query("""
+                WITH payment_totals AS (
+                    SELECT payment_method_id, SUM(amount) AS total
+                    FROM payment
+                    WHERE cash_register_shift_id = ? AND voided = FALSE
+                    GROUP BY payment_method_id
+                ), refund_totals AS (
+                    SELECT payment_method_id, SUM(amount) AS total
+                    FROM payment_refund
+                    WHERE cash_register_shift_id = ?
+                    GROUP BY payment_method_id
+                )
+                SELECT pm.code, pm.name, pm.is_cash,
+                       COALESCE(pt.total, 0) AS payment_amount,
+                       COALESCE(rt.total, 0) AS refund_amount
+                FROM payment_method pm
+                LEFT JOIN payment_totals pt ON pt.payment_method_id = pm.id
+                LEFT JOIN refund_totals rt ON rt.payment_method_id = pm.id
+                ORDER BY pm.id
+                """, CASH_METHOD_SUMMARY_MAPPER, cashRegisterShiftId, cashRegisterShiftId);
+        return new CashMovementSummary(totals.cashPayments(), totals.cashRefunds(), totals.expectedCash(),
+                methodBreakdown);
+    }
+
+    /** Calculates cash-only totals used for drawer reconciliation. */
+    private CashMovementSummary calculateCashTotals(int cashRegisterShiftId) {
         return jdbcTemplate.queryForObject("""
                 SELECT COALESCE((
                     SELECT SUM(p.amount)
@@ -197,7 +230,7 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
             @Override
             public CashMovementSummary mapRow(ResultSet row, int rowNumber) throws SQLException {
                 return new CashMovementSummary(row.getBigDecimal("cash_payments"),
-                        row.getBigDecimal("cash_refunds"), row.getBigDecimal("expected_cash"));
+                        row.getBigDecimal("cash_refunds"), row.getBigDecimal("expected_cash"), List.of());
             }
         }, cashRegisterShiftId);
     }
@@ -244,6 +277,59 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
         return findById(id).orElseThrow();
     }
 
+    /** Loads reopening histories for a set of registers with one branch-scoped batch query. */
+    private List<CashRegisterDetails> withReopenings(List<CashRegisterDetails> registers) {
+        if (registers.isEmpty()) {
+            return List.of();
+        }
+
+        List<Integer> registerIds = new ArrayList<>();
+        StringBuilder placeholders = new StringBuilder();
+        for (CashRegisterDetails register : registers) {
+            registerIds.add(register.id());
+            if (!placeholders.isEmpty()) {
+                placeholders.append(", ");
+            }
+            placeholders.append("?");
+        }
+
+        String sql = """
+                SELECT reopening.id, reopening.cash_register_shift_id, reopening.manager_id,
+                       manager.full_name AS manager_name, reopening.reopened_at, reopening.reason,
+                       reopening.previous_difference
+                FROM cash_register_reopening reopening
+                JOIN user_account manager ON manager.id = reopening.manager_id
+                WHERE reopening.cash_register_shift_id IN (%s)
+                ORDER BY reopening.reopened_at DESC, reopening.id DESC
+                """.formatted(placeholders);
+        List<CashRegisterReopeningRow> rows = jdbcTemplate.query(sql, CASH_REGISTER_REOPENING_MAPPER,
+                registerIds.toArray());
+
+        Map<Integer, List<CashRegisterReopeningDetails>> histories = new HashMap<>();
+        for (Integer registerId : registerIds) {
+            histories.put(registerId, new ArrayList<>());
+        }
+        for (CashRegisterReopeningRow row : rows) {
+            histories.get(row.registerId()).add(row.details());
+        }
+
+        List<CashRegisterDetails> result = new ArrayList<>();
+        for (CashRegisterDetails register : registers) {
+            result.add(withReopenings(register, histories.get(register.id())));
+        }
+        return result;
+    }
+
+    /** Rebuilds the register projection with its immutable reopening history. */
+    private CashRegisterDetails withReopenings(CashRegisterDetails register,
+            List<CashRegisterReopeningDetails> reopenings) {
+        return new CashRegisterDetails(register.id(), register.branchId(), register.userId(),
+                register.cashierName(), register.staffShiftId(), register.staffShiftName(), register.shiftStart(),
+                register.shiftEnd(), register.openedAt(), register.openingAmount(), register.status(),
+                register.closedAt(), register.closedBy(), register.expectedCash(), register.declaredCash(),
+                register.difference(), register.closingComment(), reopenings);
+    }
+
     /** Maps one database row into a cash-register domain record. */
     private static final RowMapper<CashRegisterDetails> CASH_REGISTER_MAPPER = new RowMapper<>() {
         /** {@inheritDoc} */
@@ -255,6 +341,7 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
                     row.getInt("id"),
                     row.getInt("branch_id"),
                     row.getInt("user_id"),
+                    row.getString("cashier_name"),
                     row.getInt("staff_shift_id"),
                     row.getString("staff_shift_name"),
                     row.getObject("start_time", LocalTime.class),
@@ -267,7 +354,30 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
                     row.getBigDecimal("expected_cash"),
                     row.getBigDecimal("declared_cash"),
                     row.getBigDecimal("difference"),
-                    row.getString("closing_comment"));
+                    row.getString("closing_comment"),
+                    List.of());
+        }
+    };
+
+    private static final RowMapper<CashPaymentMethodSummary> CASH_METHOD_SUMMARY_MAPPER = new RowMapper<>() {
+        /** {@inheritDoc} */
+        @Override
+        public CashPaymentMethodSummary mapRow(ResultSet row, int rowNumber) throws SQLException {
+            return new CashPaymentMethodSummary(row.getString("code"), row.getString("name"),
+                    row.getBoolean("is_cash"), row.getBigDecimal("payment_amount"),
+                    row.getBigDecimal("refund_amount"));
+        }
+    };
+
+    private static final RowMapper<CashRegisterReopeningRow> CASH_REGISTER_REOPENING_MAPPER = new RowMapper<>() {
+        /** {@inheritDoc} */
+        @Override
+        public CashRegisterReopeningRow mapRow(ResultSet row, int rowNumber) throws SQLException {
+            Timestamp reopenedAt = row.getTimestamp("reopened_at");
+            CashRegisterReopeningDetails details = new CashRegisterReopeningDetails(row.getInt("id"),
+                    row.getInt("manager_id"), row.getString("manager_name"), reopenedAt.toInstant(),
+                    row.getString("reason"), row.getBigDecimal("previous_difference"));
+            return new CashRegisterReopeningRow(row.getInt("cash_register_shift_id"), details);
         }
     };
 
@@ -279,6 +389,10 @@ public class DbCashRegisterRepository implements CashRegisterRepository {
                     row.getObject("start_time", LocalTime.class), row.getObject("end_time", LocalTime.class));
         }
     };
+
+    /** Associates a register identifier with one reopening projection. */
+    private record CashRegisterReopeningRow(int registerId, CashRegisterReopeningDetails details) {
+    }
 
     /** Returns the first row as an optional result. */
     private Optional<CashRegisterDetails> firstOrEmpty(List<CashRegisterDetails> matches) {

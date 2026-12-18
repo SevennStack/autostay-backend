@@ -32,6 +32,13 @@ public interface StayRepository {
      */
     Optional<StayCheckoutTarget> findForCheckoutForUpdate(int stayId);
 
+    /** Reads a stay's room, branch, and reservation without taking a write lock.
+     *
+     * @param stayId stay identifier
+     * @return stay context, if present
+     */
+    Optional<StayCheckoutTarget> findForCheckout(int stayId);
+
     /** Completes an active stay with its server-generated checkout time and actor.
      *
      * @param stayId stay identifier

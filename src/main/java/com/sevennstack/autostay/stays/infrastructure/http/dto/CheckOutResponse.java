@@ -6,11 +6,21 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/** Exposes the completed stay, authoritative charge, and simulated payment receipt. */
+/** Exposes checkout completion or a partial-payment result with its remaining balance.
+ *
+ * @param stayId stay identifier
+ * @param roomId room assigned to the stay
+ * @param status ACTIVE while a balance remains, otherwise COMPLETED
+ * @param checkOutAt final checkout timestamp, null while active
+ * @param charge issued charge and its historical breakdown
+ * @param paymentReceiptNumber latest simulated payment receipt, if one was recorded
+ * @param balanceDue remaining unpaid charge balance
+ */
 public record CheckOutResponse(
         int stayId,
         int roomId,
         StayStatus status,
+        @Schema(nullable = true, description = "Null while the stay remains active due to an unpaid balance.")
         Instant checkOutAt,
         ChargeSummaryResponse charge,
         @Schema(nullable = true, example = "PAY-0123456789ABCDEF") String paymentReceiptNumber,

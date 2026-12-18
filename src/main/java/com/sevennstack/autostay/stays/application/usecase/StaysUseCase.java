@@ -4,11 +4,14 @@ import com.sevennstack.autostay.billing.application.usecase.BillingUseCase;
 import com.sevennstack.autostay.billing.application.usecase.CashRegisterUseCase;
 import com.sevennstack.autostay.billing.application.usecase.PaymentUseCase;
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
+import com.sevennstack.autostay.billing.domain.dto.ChargePreview;
+import com.sevennstack.autostay.billing.domain.dto.ChargePreviewCommand;
 import com.sevennstack.autostay.billing.domain.dto.ChargeResult;
 import com.sevennstack.autostay.billing.domain.dto.CreateChargeCommand;
 import com.sevennstack.autostay.billing.domain.dto.PaymentCommand;
 import com.sevennstack.autostay.billing.domain.dto.PaymentResult;
 import com.sevennstack.autostay.orders.application.usecase.OrdersUseCase;
+import com.sevennstack.autostay.orders.domain.dto.CheckoutConsumptionPreview;
 import com.sevennstack.autostay.housekeeping.application.usecase.HousekeepingUseCase;
 import com.sevennstack.autostay.pricing.application.usecase.PricingUseCase;
 import com.sevennstack.autostay.pricing.domain.dto.StayCheckInConfiguration;
@@ -23,6 +26,7 @@ import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundExceptio
 import com.sevennstack.autostay.shared.domain.service.AuditUserContext;
 import com.sevennstack.autostay.stays.application.model.StayCheckInResult;
 import com.sevennstack.autostay.stays.application.model.StayCheckOutResult;
+import com.sevennstack.autostay.stays.application.model.StayCheckoutPreview;
 import com.sevennstack.autostay.stays.domain.dto.CheckInCommand;
 import com.sevennstack.autostay.stays.domain.dto.CheckInReservationCommand;
 import com.sevennstack.autostay.stays.domain.dto.CheckOutCommand;
@@ -144,12 +148,12 @@ public class StaysUseCase {
                 command.reservationId(), command.checkInAt(), pricing);
     }
 
-    /** Calculates, pays, and completes an active stay within one database transaction.
+    /** Creates or reuses the stay charge and completes checkout only after its balance is settled.
      *
      * @param actor authenticated receptionist
      * @param stayId active stay identifier
-     * @param command payment method selected for the remaining charge balance
-     * @return completed stay with billing and simulated receipt details
+     * @param command payment method and optional amount for this installment
+     * @return active stay with balance due, or completed stay after final settlement
      */
     @Transactional
     public StayCheckOutResult checkOut(AuthenticatedUser actor, int stayId, CheckOutCommand command) {
@@ -160,27 +164,36 @@ public class StaysUseCase {
         StayCheckoutTarget stay = findActiveStayForCheckout(stayId, actor);
         Instant checkOutAt = clock.instant();
         CashRegisterDetails register = cashRegisterUseCase.getCurrent(actor);
-        BigDecimal consumption = ordersUseCase.consumptionForCheckout(actor, stayId);
-        BigDecimal appliedDeposit = BigDecimal.ZERO;
-        if (stay.reservationId() != null) {
-            appliedDeposit = paymentUseCase.getNetReservationDepositForCheckout(actor, stay.reservationId());
+        auditUserContext.setCurrentUser(actor.userId());
+        var existingCharge = billingUseCase.findIssuedChargeForStay(actor, stayId);
+        ChargeResult charge;
+        if (existingCharge.isPresent()) {
+            charge = existingCharge.get();
+            ordersUseCase.validateExistingChargeOrders(actor, stayId, charge.chargeId());
+        } else {
+            BigDecimal consumption = ordersUseCase.consumptionForCheckout(actor, stayId);
+            BigDecimal appliedDeposit = BigDecimal.ZERO;
+            if (stay.reservationId() != null) {
+                appliedDeposit = paymentUseCase.getNetReservationDepositForCheckout(actor, stay.reservationId());
+            }
+            charge = billingUseCase.createCharge(new CreateChargeCommand(stayId, checkOutAt,
+                    register.id(), consumption, appliedDeposit), actor);
+            ordersUseCase.associateOrdersWithCharge(actor, stayId, charge.chargeId());
         }
 
-        auditUserContext.setCurrentUser(actor.userId());
-        ChargeResult charge = billingUseCase.createCharge(new CreateChargeCommand(stayId, checkOutAt,
-                register.id(), consumption, appliedDeposit), actor);
-        ordersUseCase.associateOrdersWithCharge(actor, stayId, charge.chargeId());
-
-        // A zero-value charge is already settled and must not create a fictitious payment row.
+        // A missing amount settles the current balance; an explicit amount records one installment.
         PaymentResult payment = null;
-        BigDecimal balanceDue = BigDecimal.ZERO;
-        if (charge.total().signum() > 0) {
+        BigDecimal balanceDue = paymentUseCase.getChargeBalance(actor, charge.chargeId());
+        if (balanceDue.signum() > 0) {
+            BigDecimal paymentAmount = command.paymentAmount() == null
+                    ? balanceDue : command.paymentAmount();
             payment = paymentUseCase.recordChargePayment(actor, charge.chargeId(),
-                    new PaymentCommand(charge.total(), command.paymentMethodCode(), register.id()));
+                    new PaymentCommand(paymentAmount, command.paymentMethodCode(), register.id()));
             balanceDue = payment.balanceDue();
-            if (balanceDue.signum() != 0) {
-                throw new ConflictException("checkout_balance_unpaid");
-            }
+        }
+        if (balanceDue.signum() > 0) {
+            return new StayCheckOutResult(stayId, stay.roomId(), StayStatus.ACTIVE, null,
+                    charge, payment == null ? null : payment.receiptNumber(), balanceDue);
         }
 
         if (!stayRepository.completeCheckout(stayId, actor.userId(), checkOutAt)) {
@@ -191,6 +204,34 @@ public class StaysUseCase {
         String paymentReceiptNumber = payment == null ? null : payment.receiptNumber();
         return new StayCheckOutResult(stayId, stay.roomId(), StayStatus.COMPLETED, checkOutAt,
                 charge, paymentReceiptNumber, balanceDue);
+    }
+
+    /** Calculates a current checkout preview without changing the stay, orders, charge, or payments.
+     *
+     * @param actor authenticated receptionist
+     * @param stayId active stay identifier
+     * @return authoritative charge and order preview
+     */
+    public StayCheckoutPreview checkoutPreview(AuthenticatedUser actor, int stayId) {
+        requireCheckoutReceptionist(actor);
+        if (stayId < 1) {
+            throw new InvalidRequestException();
+        }
+
+        StayCheckoutTarget stay = findActiveStayForPreview(stayId, actor);
+        if (billingUseCase.hasIssuedChargeForStay(actor, stayId)) {
+            throw new ConflictException("charge_already_issued");
+        }
+        Instant calculatedAt = clock.instant();
+        CheckoutConsumptionPreview consumption = ordersUseCase.checkoutPreview(actor, stayId);
+        BigDecimal appliedDeposit = BigDecimal.ZERO;
+        if (stay.reservationId() != null) {
+            appliedDeposit = paymentUseCase.getNetReservationDepositForPreview(actor, stay.reservationId());
+        }
+
+        ChargePreview charge = billingUseCase.previewCharge(new ChargePreviewCommand(stayId, calculatedAt,
+                consumption.consumptionAmount(), appliedDeposit), actor);
+        return new StayCheckoutPreview(charge, consumption);
     }
 
     /** Resolves or creates a customer using the same identity rules as check-in.
@@ -222,10 +263,11 @@ public class StaysUseCase {
         }
     }
 
-    /** Validates checkout identifiers and the required method code without accepting financial values. */
+    /** Validates checkout identifiers, method code, and any explicitly requested installment amount. */
     private void validateCheckOutCommand(int stayId, CheckOutCommand command) {
         if (stayId <= 0 || command == null || command.paymentMethodCode() == null
-                || command.paymentMethodCode().isBlank() || command.paymentMethodCode().strip().length() > 15) {
+                || command.paymentMethodCode().isBlank() || command.paymentMethodCode().strip().length() > 15
+                || (command.paymentAmount() != null && command.paymentAmount().signum() <= 0)) {
             throw new InvalidRequestException();
         }
     }
@@ -233,6 +275,22 @@ public class StaysUseCase {
     /** Locks and scopes an active stay to the authenticated receptionist. */
     private StayCheckoutTarget findActiveStayForCheckout(int stayId, AuthenticatedUser actor) {
         var result = stayRepository.findForCheckoutForUpdate(stayId);
+        if (result.isEmpty()) {
+            throw new ResourceNotFoundException("stay_not_found");
+        }
+        StayCheckoutTarget stay = result.get();
+        if (!Integer.valueOf(stay.branchId()).equals(actor.branchId())) {
+            throw new ForbiddenException();
+        }
+        if (stay.status() != StayStatus.ACTIVE) {
+            throw new ConflictException("stay_not_active");
+        }
+        return stay;
+    }
+
+    /** Reads and scopes an active stay without locking it for the read-only preview. */
+    private StayCheckoutTarget findActiveStayForPreview(int stayId, AuthenticatedUser actor) {
+        var result = stayRepository.findForCheckout(stayId);
         if (result.isEmpty()) {
             throw new ResourceNotFoundException("stay_not_found");
         }
