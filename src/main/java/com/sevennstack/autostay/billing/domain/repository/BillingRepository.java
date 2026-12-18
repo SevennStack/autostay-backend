@@ -1,10 +1,13 @@
 package com.sevennstack.autostay.billing.domain.repository;
 
 import com.sevennstack.autostay.billing.domain.dto.MonthlyVisitDiscountConfiguration;
+import com.sevennstack.autostay.billing.domain.dto.ChargeDetails;
 import com.sevennstack.autostay.billing.domain.dto.ChargeDraft;
+import com.sevennstack.autostay.billing.domain.dto.ChargeQuery;
 import com.sevennstack.autostay.billing.domain.dto.ChargeResult;
 import com.sevennstack.autostay.billing.domain.dto.ChargeStayContext;
 import com.sevennstack.autostay.billing.domain.exception.InvalidSystemConfigurationException;
+import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import java.time.Instant;
 import java.util.Optional;
 
@@ -57,4 +60,22 @@ public interface BillingRepository {
      * @return the stored charge and its breakdown
      */
     ChargeResult saveCharge(ChargeDraft draft, long visitCount);
+
+    /** Lists charges visible in a branch and, optionally, one register.
+     *
+     * @param branchId owning branch
+     * @param cashRegisterShiftId optional register scope for reception
+     * @param query filters and page options
+     * @return matching charge history
+     */
+    PageResult<ChargeDetails> findCharges(int branchId, Integer cashRegisterShiftId, ChargeQuery query);
+
+    /** Finds one charge only within the actor's branch and optional register scope.
+     *
+     * @param chargeId charge identifier
+     * @param branchId owning branch
+     * @param cashRegisterShiftId optional register scope for reception
+     * @return matching charge, if visible
+     */
+    Optional<ChargeDetails> findCharge(int chargeId, int branchId, Integer cashRegisterShiftId);
 }
