@@ -34,3 +34,9 @@ This ordering is a dependency-based proposal, not a change to the mandatory scop
 The comparison above preserves the original baseline assessment. Inventory was implemented on `feature/inventory-management`; the operational snapshot and SSE channel were subsequently implemented on `feature/live-room-board`. Both branches were merged into `develop` without Git conflicts. The board uses committed-state polling every two seconds per subscribed branch, not write-side application events, so existing and future module writes are detected without adding event publication to each transaction. See [Real-Time Room Board](realtime-room-board.md) for the final contract.
 
 The merged backend passed a selected regression run of **120 checks, zero failures and zero errors** across board integration/HTTP transport, inventory, authentication, user management, branches, pricing and Swagger. The previously documented baseline billing-cleanup and local room-fixture issues are separate from that selected run. All new/local test sources were kept outside the commits.
+
+## Cleaning and maintenance delivery
+
+`feature/housekeeping-maintenance` implements task creation inside the now-existing checkout transaction, balanced automatic assignment, manager supervision/reassignment, housekeeper start/completion, room fault reporting and repair/readiness coordination. It follows the frontend's proposed routes while applying the backend's paginated collection contract. The implementation was refreshed to baseline `cfe5207`; V24 follows the team's V23 demo migration without a Flyway version collision.
+
+See [Cleaning and Maintenance](housekeeping.md) for the final contract and verification: 21 housekeeping/upgrade checks passed; the wider run passed 136 of 141 checks, with 5 pricing fixture errors also reproduced on the clean updated baseline. Frontend array consumers and its `HOUSEKEEPING_CONNECTED` flag still need their owner's integration update.

@@ -24,6 +24,7 @@ Open the collection's **Variables** tab and set local values:
 | `accessToken` | Leave empty; successful login fills it |
 | `branchId` | Existing branch ID (demo: `1`) |
 | `productId` | Existing active product ID for inventory; fill locally before running the inventory folder |
+| `cleaningTaskId` / `housekeeperId` / `faultReportId` | Choose local IDs from the appropriate housekeeping/supervision list before running actions |
 | `roomTypeId` | Filled by the room-type catalog request |
 | `roomId` | Filled by the create-room request |
 | `roomNumber` / `garageNumber` | Unused identifiers within the selected branch, up to 10 characters |
@@ -114,6 +115,14 @@ The remaining rooms/user handoffs in `docs` are included for the documentation t
 The **Room board - SSE (reception or management)** folder requires logging in as a receptionist or manager, not the administrator used for inventory/room writes. The existing login request fills `accessToken` for that account. Select an authorized `branchId`; reception is restricted to its assigned branch. Do not run the SSE request through a sequential collection runner: it remains open until timeout, disconnection or session termination. Open it manually, observe `board-ready`, and fetch the snapshot in a second request. Perform an authorized change from another client to observe `board-changed`.
 
 The snapshot preserves pagination and adds operational relationships, server time and the warning threshold. See [Real-Time Room Board](realtime-room-board.md) for event payloads, refresh/reconnect rules, timeout settings and a `curl -N` example. An administrator receives `403` on the stream by design, while retaining its existing snapshot access.
+
+## Housekeeping and maintenance — Module 7
+
+The new housekeeping folders require separate housekeeper/branch-manager logins. The shared `accessToken` is filled by the login request; the administrator cannot substitute for these roles. Tasks are created inside checkout and automatically assigned to an active housekeeper with the lowest branch workload, or left pending if none exists.
+
+Choose `cleaningTaskId`, `housekeeperId`, `faultReportId` and `roomId` from the corresponding authorized lists. All lists return `content` plus pagination metadata. Start requires an assigned task; completion requires a started task owned by the current housekeeper. Run requests in the relevant lifecycle order, rather than replaying terminal actions blindly. Manager reassignment targets only an active housekeeper of the same branch.
+
+Always inspect actual `roomStatus`: a resolved repair does not skip unfinished cleaning, and completed cleaning does not bypass an unresolved fault. The existing administrator maintenance closure also reconciles those records. See [Cleaning and Maintenance](housekeeping.md) for exact payloads, differences from the proposed frontend array contract, scope, concurrency, V24 recovery and verification.
 
 ## Troubleshooting
 

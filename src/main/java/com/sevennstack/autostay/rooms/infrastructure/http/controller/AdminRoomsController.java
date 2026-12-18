@@ -115,12 +115,4 @@ public class AdminRoomsController {
         return RoomResponse.from(roomsUseCase.startMaintenance(actor, id, request.note()));
     }
 
-    @DeleteMapping("/{id}/maintenance")
-    @ApiResponse(responseCode = "200", description = "Room returned to available", useReturnTypeSchema = true)
-    @Operation(operationId = "endRoomMaintenance", summary = "Return an active MAINTENANCE room to AVAILABLE",
-            description = "Clears the current maintenance note and records the status transition.")
-    public RoomResponse endMaintenance(@Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
-            @PathVariable @Positive int id) {
-        return RoomResponse.from(roomsUseCase.endMaintenance(actor, id));
-    }
 }
