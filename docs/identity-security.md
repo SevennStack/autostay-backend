@@ -2,9 +2,9 @@
 
 ## Current scope
 
-The initial identity module supports username/password login, persistent bearer credentials, authentication of API requests, logout, explicit activity renewal, account locking, and an administrator route boundary.
+The identity module supports username/password login, persistent bearer credentials, authentication of API requests, logout, explicit activity renewal, account locking, account administration and authenticated own-password changes.
 
-Account creation by administrators, password changes, business-specific role/branch authorization, financial auditing, and the full OpenAPI reference are subsequent features. The current administrator route rule does not implement the entire assignment's permission matrix.
+Administrator account management is described in [Users API](users-api-frontend.md). The all-role `POST /api/auth/password` contract, lockout and session behavior are described in [Own Password Change](password-change.md). Business-specific role/branch authorization is enforced by the corresponding security rules and use cases; the administrator route boundary alone is not the entire permission matrix.
 
 ## Database agreement
 
@@ -43,7 +43,7 @@ V4 updates `role.name` in place, preserving role IDs and user assignments. Schem
 
 Coordinate these versions with the DBA before merging. These migrations initialize a schema managed by Flyway; do not run the original standalone creation script first. If those tables already exist outside Flyway, agree on a separate adoption migration rather than dropping them or silently enabling baselining.
 
-V1 includes the initial branch and administrator using direct `INSERT ... VALUES` statements. The complete demonstration dataset, including three branches and thirty rooms, remains part of the DBA's work.
+V1 includes the initial branch and administrator using direct `INSERT ... VALUES` statements. V23 adds the team's complete demonstration dataset, including three branches and 36 rooms.
 
 ## Token credentials
 
@@ -94,6 +94,7 @@ Activity renewal locks and revalidates the credential, including its expiry and 
 | POST | `/api/auth/login` | Username/password body | `200`, token only |
 | GET | `/api/auth/me` | Bearer token | `200`, current user |
 | POST | `/api/auth/activity` | Bearer token | `200`, renewed expiry |
+| POST | `/api/auth/password` | Bearer token and current/new passwords | `204`, new hash and revocation of other sessions; current session retained |
 | POST | `/api/auth/logout` | Bearer token | `204`, credential revoked |
 
 Login body:
@@ -136,7 +137,7 @@ Errors use a `code` field:
 - `401 unauthorized`: missing, invalid, expired, revoked, or currently unusable credential.
 - `403 forbidden`: authenticated user lacks the required role.
 
-Paths under `/api/admin/**` require `ADMINISTRATOR`; no administrator business endpoints are implemented yet. Other paths require authentication, with additional business permissions to be defined as modules are implemented.
+Paths under `/api/admin/**` require `ADMINISTRATOR`. The implemented business endpoints additionally enforce their role/branch and resource ownership policies. Own-password changes use the authenticated credential for every role, not an administrator route or a client-selected account ID.
 
 ## Demo Administrator
 

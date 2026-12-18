@@ -144,6 +144,7 @@ Other modules use the authenticated actor or an identity use case instead of rea
 - Avoid circular module dependencies and internal HTTP calls.
 - Reporting may use read-only SQL across tables through its own repository implementations; this does not permit cross-module writes.
 - The operational room board may likewise use a read-only projection over the existing dashboard view, reservations and cleaning assignments. Its bounded page lookup and database-side branch fingerprint contain no guest identifiers and never modify another module's records. The REST/SSE contract and transaction strategy are described in [Real-Time Room Board](realtime-room-board.md).
+- Housekeeping uses the identity module's public staff use case for eligibility/assignment. Read-only staff-name/workload and room-readiness projections may join their necessary tables without exposing account/guest internals or writing foreign tables. The existing administrator repair route is orchestrated by housekeeping's maintenance controller so stays/housekeeping/rooms application dependencies stay acyclic. See [Cleaning and Maintenance](housekeeping.md).
 
 For room assignment, the proposed strategy remains `READ COMMITTED`, a row lock, and supporting database constraints. Cash-register closing and inventory updates also require explicit concurrency handling. Architecture alone does not prevent conflicting writes.
 

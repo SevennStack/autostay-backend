@@ -56,6 +56,34 @@ public class Room {
         transitionTo(RoomStatus.OCCUPIED, now);
     }
 
+    /** Faults never evict an occupied guest or silently cancel a paid reservation. */
+    public void holdForFault(String note, Instant now) {
+        maintenanceNote = note;
+        if (status == RoomStatus.AVAILABLE || status == RoomStatus.CLEANING) {
+            transitionTo(RoomStatus.MAINTENANCE, now);
+        }
+    }
+
+    public void confirmCleaning(boolean unresolvedFault, String faultNote, Instant now) {
+        if (status != RoomStatus.CLEANING && status != RoomStatus.MAINTENANCE) {
+            throw new ConflictException("room_not_cleaning");
+        }
+        if (unresolvedFault) {
+            holdForFault(faultNote, now);
+        } else if (active) {
+            maintenanceNote = null;
+            transitionTo(RoomStatus.AVAILABLE, now);
+        }
+    }
+
+    public void confirmRepair(boolean unresolvedFault, boolean unfinishedCleaning, Instant now) {
+        if (unresolvedFault) return;
+        maintenanceNote = null;
+        if (active && status == RoomStatus.MAINTENANCE && !unfinishedCleaning) {
+            transitionTo(RoomStatus.AVAILABLE, now);
+        }
+    }
+
     /** Marks an occupied room as needing cleaning after checkout.
      *
      * @param now server timestamp for the status transition

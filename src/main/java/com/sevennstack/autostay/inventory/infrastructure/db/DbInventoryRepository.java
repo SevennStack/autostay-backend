@@ -15,12 +15,12 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class DbInventoryRepository implements InventoryRepository {
-    private static final String FROM = " FROM inventory x JOIN product p ON p.id = x.product_id";
-    private static final String SELECT = "SELECT x.*, p.name AS product_name, p.active AS product_active";
+    private static final String FROM = " FROM inventory x JOIN product p ON p.id = x.product_id JOIN product_category c ON c.id = p.category_id";
+    private static final String SELECT = "SELECT x.*, p.name AS product_name, p.active AS product_active, c.name AS category_name";
     private static final RowMapper<StockItem> MAPPER = (row, index) -> new StockItem(
             row.getInt("branch_id"), row.getInt("product_id"), row.getString("product_name"),
             row.getBoolean("product_active"), row.getInt("stock"), row.getInt("minimum_stock"),
-            row.getInt("stock") < row.getInt("minimum_stock"));
+            row.getInt("stock") < row.getInt("minimum_stock"), row.getString("category_name"));
     private final JdbcTemplate jdbcTemplate;
 
     public DbInventoryRepository(JdbcTemplate jdbcTemplate) {

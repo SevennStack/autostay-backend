@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "AutoStay API",
-    "description": "Authentication, HU-01-02 room management, inventory and the real-time room board. Administrator is required for inventory/room writes; reception or management is required for the SSE folder. Run SSE manually, not in a sequential collection runner. Inventory requires an existing productId. Room deletion is logical.",
+    "description": "Authentication, rooms, inventory, real-time board, housekeeping and supervision. Choose the role required by each folder; housekeeping writes require the assigned housekeeper and supervision requires the branch manager. Set task/staff/fault IDs locally. Run SSE manually, not through a sequential collection runner. Deletion is logical.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -14,11 +14,15 @@
     { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
     { "key": "username", "value": "admin", "type": "string" },
     { "key": "password", "value": "admin1234", "type": "string" },
+    { "key": "newPassword", "value": "", "type": "string" },
     { "key": "accessToken", "value": "", "type": "string" },
     { "key": "branchId", "value": "1", "type": "string" },
     { "key": "productId", "value": "", "type": "string" },
     { "key": "roomTypeId", "value": "", "type": "string" },
     { "key": "roomId", "value": "", "type": "string" },
+    { "key": "cleaningTaskId", "value": "", "type": "string" },
+    { "key": "housekeeperId", "value": "", "type": "string" },
+    { "key": "faultReportId", "value": "", "type": "string" },
     { "key": "roomNumber", "value": "QA101", "type": "string" },
     { "key": "garageNumber", "value": "QG101", "type": "string" },
     { "key": "page", "value": "0", "type": "string" },
@@ -206,6 +210,14 @@
         {
           "name": "08 - Consult movement history",
           "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/movements?branchId={{branchId}}&productId={{productId}}&page={{page}}&size={{size}}&sort=movedAt&direction=DESC" }
+        },
+        {
+          "name": "09 - Physical-count correction (signed delta; inspect balance afterward)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}/adjustments",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"quantity\":-2,\"note\":\"Damaged cans counted\"}", "options": { "raw": { "language": "json" } } }
+          }
         }
       ]
     },
@@ -224,6 +236,92 @@
           "request": { "method": "GET", "url": "{{baseUrl}}/api/rooms?branchId={{branchId}}&page={{page}}&size={{size}}&sort=number&direction=ASC" }
         }
       ]
+    },
+    {
+      "name": "Housekeeping - assigned housekeeper",
+      "item": [
+        {
+          "name": "01 - My tasks (read content, choose cleaningTaskId locally)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/cleaning-tasks/mine?page={{page}}&size={{size}}&sort=createdAt&direction=DESC" }
+        },
+        {
+          "name": "02 - Start my assigned task",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/cleaning-tasks/{{cleaningTaskId}}/start" }
+        },
+        {
+          "name": "03 - Confirm completion (inspect actual roomStatus)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/cleaning-tasks/{{cleaningTaskId}}/complete",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"notes\":\"Room checked and ready\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "04 - Active branch room selector",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/housekeeping/rooms?page={{page}}&size={{size}}&sort=number&direction=ASC" }
+        },
+        {
+          "name": "05 - Report fault (choose roomId from own branch)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/fault-reports",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"roomId\":{{roomId}},\"priority\":\"HIGH\",\"description\":\"Jacuzzi pump has no pressure\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "06 - My fault reports",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/fault-reports/mine?page={{page}}&size={{size}}&sort=reportedAt&direction=DESC" }
+        }
+      ]
+    },
+    {
+      "name": "Housekeeping supervision - branch manager",
+      "item": [
+        {
+          "name": "01 - Branch cleaning tasks",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/cleaning-tasks?status=PENDING,ASSIGNED,IN_PROGRESS,COMPLETED&page={{page}}&size={{size}}&sort=createdAt&direction=DESC" }
+        },
+        {
+          "name": "02 - Active housekeepers and workloads",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/housekeepers?page={{page}}&size={{size}}&sort=openTasks&direction=ASC" }
+        },
+        {
+          "name": "03 - Assign or reassign an open task",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/cleaning-tasks/{{cleaningTaskId}}/assignee",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"housekeeperId\":{{housekeeperId}}}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "04 - Open branch faults",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/fault-reports?status=OPEN&page={{page}}&size={{size}}&sort=reportedAt&direction=DESC" }
+        },
+        {
+          "name": "05 - Start repair",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/fault-reports/{{faultReportId}}/status",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"IN_REPAIR\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "06 - Resolve repair (does not skip unfinished cleaning)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/fault-reports/{{faultReportId}}/status",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"RESOLVED\",\"resolutionNotes\":\"Pump replaced and tested\"}", "options": { "raw": { "language": "json" } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Own password change - all roles (manual request)",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/password",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"currentPassword\":\"{{password}}\",\"newPassword\":\"{{newPassword}}\"}", "options": { "raw": { "language": "json" } } }
+      }
     },
     {
       "name": "04 - Logout",
