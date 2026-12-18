@@ -10,6 +10,8 @@ import com.sevennstack.autostay.identity.domain.repository.UserRepository;
 import com.sevennstack.autostay.identity.domain.dto.AuthenticationPolicy;
 import com.sevennstack.autostay.identity.domain.entity.TokenCredential;
 import com.sevennstack.autostay.identity.domain.entity.User;
+import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import org.springframework.stereotype.Service;
@@ -80,6 +82,39 @@ public class AuthenticationUseCase {
     @Transactional
     public void logout(String token) {
         tokenCredentialRepository.revoke(tokenService.digest(token), clock.instant());
+    }
+
+    /** Changes only the account identified by the current credential, retaining that session's existing deadline. */
+    // All validation precedes password/session writes. Only a rejected current password writes failed-attempt state,
+    // which must survive its 400 response. Unexpected persistence failures still roll back the complete operation.
+    @Transactional(noRollbackFor = InvalidRequestException.class)
+    public void changePassword(String token, String currentPassword, String newPassword) {
+        String digest = tokenService.digest(token);
+        TokenCredential initial = tokenCredentialRepository.findByHash(digest).orElseThrow(AuthenticationFailedException::new);
+        // Match login/admin update lock order: account first, then credential writes. A waiting concurrent change
+        // must reread token revocation after acquiring the account lock, not trust a filter's earlier authentication.
+        User user = userRepository.findByIdForUpdate(initial.getUserId()).orElseThrow(AuthenticationFailedException::new);
+        TokenCredential current = tokenCredentialRepository.findByHash(digest).orElseThrow(AuthenticationFailedException::new);
+        Instant now = clock.instant();
+        if (current.getUserId() != user.getId() || !current.isValidAt(now) || !user.isActive() || user.isLockedAt(now)) {
+            throw new AuthenticationFailedException();
+        }
+        if (currentPassword == null || newPassword == null) throw new InvalidRequestException();
+        if (newPassword.length() < 8) throw new InvalidRequestException("password_too_short");
+        if (newPassword.isBlank() || newPassword.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new InvalidRequestException();
+        }
+        if (!passwordHashService.matches(currentPassword, user.getPasswordHash())) {
+            user.recordFailure(now, authenticationPolicy);
+            userRepository.saveLoginState(user);
+            throw new InvalidRequestException("invalid_current_password");
+        }
+        if (passwordHashService.matches(newPassword, user.getPasswordHash())) {
+            throw new InvalidRequestException("password_unchanged");
+        }
+        user.changePassword(passwordHashService.hash(newPassword));
+        userRepository.saveProfile(user);
+        tokenCredentialRepository.revokeOtherForUser(user.getId(), current.getId(), now);
     }
 
     private AuthenticatedUser validate(TokenCredential credential, Instant now) {

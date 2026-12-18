@@ -9,6 +9,7 @@ import com.sevennstack.autostay.billing.domain.dto.CreateChargeCommand;
 import com.sevennstack.autostay.billing.domain.dto.PaymentCommand;
 import com.sevennstack.autostay.billing.domain.dto.PaymentResult;
 import com.sevennstack.autostay.orders.application.usecase.OrdersUseCase;
+import com.sevennstack.autostay.housekeeping.application.usecase.HousekeepingUseCase;
 import com.sevennstack.autostay.pricing.application.usecase.PricingUseCase;
 import com.sevennstack.autostay.pricing.domain.dto.StayCheckInConfiguration;
 import com.sevennstack.autostay.rooms.application.model.RoomResult;
@@ -55,6 +56,7 @@ public class StaysUseCase {
     private final PaymentUseCase paymentUseCase;
     private final CashRegisterUseCase cashRegisterUseCase;
     private final OrdersUseCase ordersUseCase;
+    private final HousekeepingUseCase housekeepingUseCase;
     private final AuditUserContext auditUserContext;
     private final Clock clock;
     private final ZoneId businessTimeZone;
@@ -69,6 +71,7 @@ public class StaysUseCase {
      * @param paymentUseCase reservation-deposit and charge-payment operations
      * @param cashRegisterUseCase current branch cashier register lookup
      * @param ordersUseCase consumption calculation and charge association
+     * @param housekeepingUseCase atomic cleaning-task creation after checkout
      * @param auditUserContext transaction-local audit actor context
      * @param clock server clock
      * @param businessTimeZone configured business time zone
@@ -76,7 +79,7 @@ public class StaysUseCase {
     public StaysUseCase(CustomerRepository customerRepository, StayRepository stayRepository,
             RoomsUseCase roomsUseCase, PricingUseCase pricingUseCase, BillingUseCase billingUseCase,
             PaymentUseCase paymentUseCase, CashRegisterUseCase cashRegisterUseCase, OrdersUseCase ordersUseCase,
-            AuditUserContext auditUserContext, Clock clock,
+            HousekeepingUseCase housekeepingUseCase, AuditUserContext auditUserContext, Clock clock,
             @Value("${app.business-time-zone}") String businessTimeZone) {
         this.customerRepository = customerRepository;
         this.stayRepository = stayRepository;
@@ -86,6 +89,7 @@ public class StaysUseCase {
         this.paymentUseCase = paymentUseCase;
         this.cashRegisterUseCase = cashRegisterUseCase;
         this.ordersUseCase = ordersUseCase;
+        this.housekeepingUseCase = housekeepingUseCase;
         this.auditUserContext = auditUserContext;
         this.clock = clock;
         this.businessTimeZone = ZoneId.of(businessTimeZone);
@@ -183,6 +187,7 @@ public class StaysUseCase {
             throw new ConflictException("stay_not_active");
         }
         roomsUseCase.markCleaningAfterCheckout(actor, stay.roomId());
+        housekeepingUseCase.createAfterCheckout(actor, stayId, stay.roomId());
         String paymentReceiptNumber = payment == null ? null : payment.receiptNumber();
         return new StayCheckOutResult(stayId, stay.roomId(), StayStatus.COMPLETED, checkOutAt,
                 charge, paymentReceiptNumber, balanceDue);

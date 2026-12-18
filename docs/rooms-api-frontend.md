@@ -190,11 +190,13 @@ Recepción y gerencia pueden suscribirse a `GET /api/rooms/events?branchId=1`, a
 | `PATCH /api/admin/rooms/{id}/active` | `{"active":false}` o `{"active":true}` | 200, habitación actualizada |
 | `DELETE /api/admin/rooms/{id}` | Sin cuerpo | 204, sin JSON; baja lógica |
 | `POST /api/admin/rooms/{id}/maintenance` | `{"note":"Jacuzzi sin presión"}` | 200, habitación en `MAINTENANCE` |
-| `DELETE /api/admin/rooms/{id}/maintenance` | Sin cuerpo | 200, habitación en `AVAILABLE`, nota actual limpiada |
+| `DELETE /api/admin/rooms/{id}/maintenance` | Sin cuerpo | 200, reparación confirmada; `AVAILABLE` si terminó la limpieza, o `MAINTENANCE` si hay tarea pendiente |
 
 Las respuestas con habitación usan el objeto mostrado dentro de `content` en administración. Todos los campos del POST/PUT son obligatorios; PUT no cambia sucursal ni estado. Número y garaje admiten de 1 a 10 letras ASCII, números o guiones y son únicos por sucursal, distinguiendo mayúsculas. La nota admite de 1 a 200 caracteres y no puede estar en blanco.
 
 Ocupadas/reservadas no se editan; ocupadas/reservadas/en limpieza no se desactivan. Solo una habitación activa y Libre entra en mantenimiento. La baja conserva datos e identificadores: para recuperarla, enviar `active=true`.
+
+El cierre de mantenimiento conserva el historial y resuelve los reportes de falla vinculados; no borra registros ni omite la confirmación de limpieza de RN-03. Usar el estado efectivamente devuelto por el servidor. El flujo y las rutas de camarera/gerencia están en [Cleaning and Maintenance](housekeeping.md).
 
 ## 4. Errores
 

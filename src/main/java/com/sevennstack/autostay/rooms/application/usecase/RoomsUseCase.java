@@ -9,7 +9,9 @@ import com.sevennstack.autostay.rooms.domain.enums.RoomStatus;
 import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
+import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import com.sevennstack.autostay.rooms.domain.repository.RoomRepository;
+import com.sevennstack.autostay.rooms.domain.repository.RoomReadinessRepository;
 import com.sevennstack.autostay.rooms.domain.repository.BranchRepository;
 import com.sevennstack.autostay.rooms.domain.repository.RoomTypeRepository;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
@@ -25,6 +27,7 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 
 /** Coordinates room state transitions and branch-scoped room operations. */
 @Service
@@ -33,6 +36,7 @@ public class RoomsUseCase {
     private final RoomRepository roomRepository;
     private final BranchRepository branchRepository;
     private final RoomTypeRepository roomTypeRepository;
+    private final RoomReadinessRepository roomReadinessRepository;
     private final Clock clock;
 
     /** Creates the room use case with persistence and branch contracts.
@@ -40,13 +44,15 @@ public class RoomsUseCase {
      * @param roomRepository room lookup and state persistence
      * @param branchRepository branch validation
      * @param roomTypeRepository room type lookup
+     * @param roomReadinessRepository unresolved fault and unfinished cleaning guards
      * @param clock server clock
      */
     public RoomsUseCase(RoomRepository roomRepository, BranchRepository branchRepository,
-            RoomTypeRepository roomTypeRepository, Clock clock) {
+            RoomTypeRepository roomTypeRepository, RoomReadinessRepository roomReadinessRepository, Clock clock) {
         this.roomRepository = roomRepository;
         this.branchRepository = branchRepository;
         this.roomTypeRepository = roomTypeRepository;
+        this.roomReadinessRepository = roomReadinessRepository;
         this.clock = clock;
     }
 
@@ -130,6 +136,7 @@ public class RoomsUseCase {
     public RoomResult endMaintenance(AuthenticatedUser actor, int id) {
         requireAdministrator(actor);
         Room room = find(id, true);
+        requireReady(room.getId());
         var previousStatus = room.getStatus();
         room.endMaintenance(clock.instant());
         return saveChange(room, previousStatus, actor);
@@ -145,6 +152,7 @@ public class RoomsUseCase {
         }
         Room room = find(id, true);
         resolveBranch(actor, room.getBranchId());
+        requireReady(room.getId());
         var previousStatus = room.getStatus();
         room.assignDirectly(clock.instant());
         return saveChange(room, previousStatus, actor);
@@ -187,6 +195,7 @@ public class RoomsUseCase {
         // Lock the room before changing availability so concurrent reservations cannot claim it twice.
         Room room = find(id, true);
         resolveBranch(actor, room.getBranchId());
+        requireReady(room.getId());
         var previousStatus = room.getStatus();
         room.reserve(clock.instant());
         roomRepository.save(room);
@@ -237,6 +246,7 @@ public class RoomsUseCase {
         room.releaseReservation(clock.instant());
         roomRepository.save(room);
         roomRepository.recordStatusChange(room, previousStatus, actor.userId());
+        holdReleasedRoom(room, actor.userId());
         return result(room);
     }
 
@@ -255,6 +265,7 @@ public class RoomsUseCase {
         // Lock the room so a cancellation or no-show cannot release it during arrival.
         Room room = find(id, true);
         resolveBranch(actor, room.getBranchId());
+        requireReady(room.getId());
         var previousStatus = room.getStatus();
         room.occupyReserved(clock.instant());
         roomRepository.save(room);
@@ -275,7 +286,77 @@ public class RoomsUseCase {
         roomRepository.save(room);
         // A system no-show has no human user; the audit context and history user are intentionally null.
         roomRepository.recordStatusChange(room, previousStatus, null);
+        holdReleasedRoom(room, null);
         return result(room);
+    }
+
+    /** Internal coordination boundary: lock the room before its task/report. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RoomResult lockForHousekeeping(AuthenticatedUser actor, int id) {
+        if (actor == null || (actor.role() != Role.HOUSEKEEPER && actor.role() != Role.MANAGER
+                && actor.role() != Role.ADMINISTRATOR && actor.role() != Role.RECEPTIONIST)) {
+            throw new ForbiddenException();
+        }
+        if (id <= 0) throw new InvalidRequestException();
+        Room room = find(id, true);
+        requireHousekeepingBranch(actor, room.getBranchId());
+        return result(room);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RoomResult holdForReportedFault(AuthenticatedUser actor, int id, String description) {
+        if (actor == null || actor.role() != Role.HOUSEKEEPER) throw new ForbiddenException();
+        Room room = find(id, true);
+        requireHousekeepingBranch(actor, room.getBranchId());
+        var previousStatus = room.getStatus();
+        room.holdForFault(description.substring(0, Math.min(description.length(), 200)), clock.instant());
+        return saveChange(room, previousStatus, actor);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RoomResult confirmHousekeepingCleaning(AuthenticatedUser actor, int id) {
+        if (actor == null || actor.role() != Role.HOUSEKEEPER) throw new ForbiddenException();
+        Room room = find(id, true);
+        requireHousekeepingBranch(actor, room.getBranchId());
+        var readiness = roomReadinessRepository.inspect(id);
+        if (readiness.openCleaningTask()) throw new ConflictException("room_not_ready");
+        var previousStatus = room.getStatus();
+        room.confirmCleaning(readiness.unresolvedFault(), readiness.faultNote(), clock.instant());
+        return saveChange(room, previousStatus, actor);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RoomResult confirmHousekeepingRepair(AuthenticatedUser actor, int id) {
+        if (actor == null || (actor.role() != Role.MANAGER && actor.role() != Role.ADMINISTRATOR)) {
+            throw new ForbiddenException();
+        }
+        Room room = find(id, true);
+        requireHousekeepingBranch(actor, room.getBranchId());
+        var readiness = roomReadinessRepository.inspect(id);
+        var previousStatus = room.getStatus();
+        room.confirmRepair(readiness.unresolvedFault(), readiness.openCleaningTask(), clock.instant());
+        return saveChange(room, previousStatus, actor);
+    }
+
+    private void holdReleasedRoom(Room room, Integer actorId) {
+        var readiness = roomReadinessRepository.inspect(room.getId());
+        if (readiness.unresolvedFault()) {
+            var previous = room.getStatus();
+            room.holdForFault(readiness.faultNote(), clock.instant());
+            roomRepository.save(room);
+            if (previous != room.getStatus()) roomRepository.recordStatusChange(room, previous, actorId);
+        }
+    }
+
+    private void requireReady(int roomId) {
+        var readiness = roomReadinessRepository.inspect(roomId);
+        if (readiness.unresolvedFault() || readiness.openCleaningTask()) throw new ConflictException("room_not_available");
+    }
+
+    private void requireHousekeepingBranch(AuthenticatedUser actor, int branchId) {
+        if (actor.role() != Role.ADMINISTRATOR && !Integer.valueOf(branchId).equals(actor.branchId())) {
+            throw new ForbiddenException();
+        }
     }
 
     /** Persists a room change and records a history row when its status changed.
