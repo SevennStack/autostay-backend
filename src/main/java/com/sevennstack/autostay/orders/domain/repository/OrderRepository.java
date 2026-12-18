@@ -33,6 +33,9 @@ public interface OrderRepository {
     /** Lists all orders for a stay in chronological order. */
     List<OrderDetails> findOrdersForStay(int stayId);
 
+    /** Lists orders for one branch, optionally filtered by kitchen status. */
+    List<OrderDetails> findOrdersByBranch(int branchId, OrderStatus status);
+
     /** Lists kitchen orders in PENDING or PREPARING state for one branch. */
     List<OrderDetails> findOpenOrders(int branchId);
 

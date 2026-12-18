@@ -1,6 +1,7 @@
 package com.sevennstack.autostay.orders.infrastructure.http.controller;
 
 import com.sevennstack.autostay.orders.application.usecase.OrdersUseCase;
+import com.sevennstack.autostay.orders.domain.enums.OrderStatus;
 import com.sevennstack.autostay.orders.infrastructure.http.dto.CreateOrderRequest;
 import com.sevennstack.autostay.orders.infrastructure.http.dto.OrderResponse;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Provides reception order creation, lookup, and cancellation endpoints. */
@@ -83,6 +85,26 @@ public class OrdersController {
             @PathVariable @Positive int stayId) {
         List<OrderResponse> responses = new ArrayList<>();
         for (var order : ordersUseCase.ordersForStay(actor, stayId)) {
+            responses.add(OrderResponse.from(order));
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(responses);
+    }
+
+    /** Lists orders in the authenticated receptionist's branch.
+     *
+     * @param actor authenticated receptionist
+     * @param status optional order status
+     * @return branch orders in chronological order
+     */
+    @GetMapping("/orders")
+    @Operation(operationId = "listBranchOrders", summary = "List branch orders",
+            description = "Receptionists see orders from their assigned branch. The optional status filter accepts PENDING, PREPARING, DELIVERED, or CANCELLED.")
+    @ApiResponse(responseCode = "200", description = "Branch orders", useReturnTypeSchema = true)
+    public ResponseEntity<List<OrderResponse>> listByStatus(
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
+            @RequestParam(name = "status", required = false) OrderStatus status) {
+        List<OrderResponse> responses = new ArrayList<>();
+        for (var order : ordersUseCase.ordersForBranch(actor, status)) {
             responses.add(OrderResponse.from(order));
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(responses);

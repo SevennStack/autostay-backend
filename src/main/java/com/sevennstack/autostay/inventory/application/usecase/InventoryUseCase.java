@@ -89,6 +89,31 @@ public class InventoryUseCase {
         return Map.copyOf(stockByProduct);
     }
 
+    /** Reads current low-stock alerts for a delivered order in the kitchen user's branch.
+     *
+     * @param actor authenticated kitchen user
+     * @param productIds products included in the delivered order
+     * @return unresolved alerts for those products
+     */
+    @Transactional(readOnly = true)
+    public List<StockAlert> currentLowStockAlertsForKitchen(AuthenticatedUser actor, List<Integer> productIds) {
+        if (actor == null || actor.role() != Role.KITCHEN || actor.branchId() == null || actor.branchId() < 1) {
+            throw new ForbiddenException();
+        }
+        if (productIds == null) {
+            throw new InvalidRequestException();
+        }
+        for (Integer productId : productIds) {
+            if (productId == null || productId <= 0) {
+                throw new InvalidRequestException();
+            }
+        }
+        if (productIds.isEmpty()) {
+            return List.of();
+        }
+        return stockAlertRepository.findUnresolvedByBranchAndProducts(actor.branchId(), productIds);
+    }
+
     public StockItem get(AuthenticatedUser actor, int branchId, int productId) {
         requireAdministrator(actor);
         requireIds(branchId, productId);
