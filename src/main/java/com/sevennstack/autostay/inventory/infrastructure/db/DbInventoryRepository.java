@@ -6,6 +6,8 @@ import com.sevennstack.autostay.inventory.domain.repository.InventoryRepository;
 import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -38,6 +40,29 @@ public class DbInventoryRepository implements InventoryRepository {
     public Optional<StockItem> find(int branchId, int productId, boolean lock) {
         return jdbcTemplate.query(SELECT + FROM + " WHERE x.branch_id = ? AND x.product_id = ?"
                         + (lock ? " FOR UPDATE OF x" : ""), MAPPER, branchId, productId).stream().findFirst();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public List<StockItem> findByBranchAndProducts(int branchId, List<Integer> productIds) {
+        if (productIds.isEmpty()) {
+            return List.of();
+        }
+
+        // Bind every product ID separately while keeping this catalog read to one database round trip.
+        StringBuilder placeholders = new StringBuilder();
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(branchId);
+        for (int index = 0; index < productIds.size(); index++) {
+            if (index > 0) {
+                placeholders.append(", ");
+            }
+            placeholders.append("?");
+            parameters.add(productIds.get(index));
+        }
+        String sql = SELECT + FROM + " WHERE x.branch_id = ? AND x.product_id IN (" + placeholders + ")"
+                + " ORDER BY x.product_id";
+        return jdbcTemplate.query(sql, MAPPER, parameters.toArray());
     }
 
     @Override

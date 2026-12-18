@@ -1,5 +1,7 @@
 package com.sevennstack.autostay.orders.application.usecase;
 
+import com.sevennstack.autostay.inventory.application.usecase.InventoryUseCase;
+import com.sevennstack.autostay.orders.application.model.CatalogProduct;
 import com.sevennstack.autostay.orders.domain.dto.ProductCategory;
 import com.sevennstack.autostay.orders.domain.dto.ProductDetails;
 import com.sevennstack.autostay.orders.domain.repository.ProductRepository;
@@ -11,7 +13,9 @@ import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
 import com.sevennstack.autostay.shared.domain.service.AuditUserContext;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,15 +25,19 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class ProductCatalogUseCase {
     private final ProductRepository productRepository;
+    private final InventoryUseCase inventoryUseCase;
     private final AuditUserContext auditUserContext;
 
     /** Creates the catalog use case.
      *
      * @param productRepository catalog persistence contract
+     * @param inventoryUseCase branch-scoped stock read capability
      * @param auditUserContext transaction-local audit actor context
      */
-    public ProductCatalogUseCase(ProductRepository productRepository, AuditUserContext auditUserContext) {
+    public ProductCatalogUseCase(ProductRepository productRepository, InventoryUseCase inventoryUseCase,
+            AuditUserContext auditUserContext) {
         this.productRepository = productRepository;
+        this.inventoryUseCase = inventoryUseCase;
         this.auditUserContext = auditUserContext;
     }
 
@@ -136,14 +144,25 @@ public class ProductCatalogUseCase {
         return product.get();
     }
 
-    /** Lists active products for administration, reception, and kitchen.
+    /** Lists active products with branch stock for reception and kitchen catalog use.
      *
      * @param actor authenticated caller
-     * @return active products only
+     * @return active products and available branch stock when the actor has a branch
      */
-    public List<ProductDetails> activeProducts(AuthenticatedUser actor) {
+    public List<CatalogProduct> activeProducts(AuthenticatedUser actor) {
         requireCatalogReader(actor);
-        return productRepository.findProducts(true);
+        List<ProductDetails> products = productRepository.findProducts(true);
+        List<Integer> productIds = new ArrayList<>();
+        for (ProductDetails product : products) {
+            productIds.add(product.id());
+        }
+
+        Map<Integer, Integer> stockByProduct = inventoryUseCase.catalogStock(actor, productIds);
+        List<CatalogProduct> catalog = new ArrayList<>();
+        for (ProductDetails product : products) {
+            catalog.add(new CatalogProduct(product, stockByProduct.get(product.id())));
+        }
+        return catalog;
     }
 
     /** Resolves the current active product for order pricing.

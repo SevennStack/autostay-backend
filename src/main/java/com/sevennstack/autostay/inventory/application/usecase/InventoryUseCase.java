@@ -17,6 +17,9 @@ import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
 import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.exception.ResourceNotFoundException;
 import java.time.Clock;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -51,6 +54,39 @@ public class InventoryUseCase {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResult<StockAlert> alerts(AuthenticatedUser actor, InventoryQuery query) {
         return stockAlertRepository.search(scope(actor, query, InventoryView.ALERTS));
+    }
+
+    /** Reads catalog stock for the caller's branch without exposing inventory administration operations.
+     *
+     * @param actor authenticated catalog reader
+     * @param productIds products in the active catalog
+     * @return stock by product, or an empty map for a global administrator without a branch
+     */
+    @Transactional(readOnly = true)
+    public Map<Integer, Integer> catalogStock(AuthenticatedUser actor, List<Integer> productIds) {
+        requireCatalogStockReader(actor);
+        if (productIds == null) {
+            throw new InvalidRequestException();
+        }
+        Map<Integer, Integer> stockByProduct = new HashMap<>();
+        for (Integer productId : productIds) {
+            if (productId == null || productId <= 0) {
+                throw new InvalidRequestException();
+            }
+            stockByProduct.put(productId, 0);
+        }
+        if (actor.branchId() == null) {
+            return Map.of();
+        }
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+
+        // Products without an inventory row have no available units in this branch.
+        for (StockItem item : inventoryRepository.findByBranchAndProducts(actor.branchId(), productIds)) {
+            stockByProduct.put(item.productId(), item.stock());
+        }
+        return Map.copyOf(stockByProduct);
     }
 
     public StockItem get(AuthenticatedUser actor, int branchId, int productId) {
@@ -227,5 +263,20 @@ public class InventoryUseCase {
 
     private void requireAdministrator(AuthenticatedUser actor) {
         if (actor == null || actor.role() != Role.ADMINISTRATOR) throw new ForbiddenException();
+    }
+
+    /** Restricts operational stock reads to catalog roles and their assigned branch. */
+    private void requireCatalogStockReader(AuthenticatedUser actor) {
+        if (actor == null || actor.userId() < 1
+                || (actor.role() != Role.ADMINISTRATOR && actor.role() != Role.RECEPTIONIST
+                        && actor.role() != Role.KITCHEN)) {
+            throw new ForbiddenException();
+        }
+        if (actor.branchId() != null && actor.branchId() < 1) {
+            throw new ForbiddenException();
+        }
+        if (actor.role() != Role.ADMINISTRATOR && actor.branchId() == null) {
+            throw new ForbiddenException();
+        }
     }
 }
