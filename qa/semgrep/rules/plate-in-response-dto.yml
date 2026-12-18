@@ -1,0 +1,25 @@
+rules:
+  - id: autostay.plate-in-response-dto
+    languages: [java]
+    severity: WARNING
+    message: >-
+      El DTO de respuesta `$R` expone la placa (`$F`). La placa solo puede salir completa para Recepcion y
+      Gerencia; para el resto debe enmascararse en el servidor (RN-07, criterio 4 de EA-05). Revisados y
+      permitidos: BoardStayResponse (siempre enmascarada), ReservationResponse (enmascara segun el rol del actor)
+      y CheckoutPreviewResponse (endpoint solo para Recepcionista). Cualquier otro debe pasar por revision.
+    metadata:
+      category: security
+      cwe: "CWE-359: Exposure of Private Personal Information to an Unauthorized Actor"
+      owasp: "A01:2021 - Broken Access Control"
+    patterns:
+      - pattern: |
+          record $R(..., $T $F, ...) { ... }
+      - metavariable-regex:
+          metavariable: $R
+          regex: '^(?!(BoardStayResponse|ReservationResponse|CheckoutPreviewResponse)$).*(Response|Result|Event|View)$'
+      - metavariable-regex:
+          metavariable: $F
+          regex: '(?i)^(licensePlate|plate|license_plate|maskedLicensePlate)$'
+    paths:
+      include:
+        - "src/main/java/**/infrastructure/http/**"

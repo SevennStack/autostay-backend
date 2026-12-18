@@ -1,0 +1,64 @@
+Sondeo EA-05  2026-12-14T23:42:29-06:00  objetivo=http://localhost:18080
+
+== H-02  Swagger/OpenAPI sin autenticacion (en produccion deberia ser 401/404)
+GET    /swagger-ui/index.html                                         -> HTTP 200  <!-- HTML for static distribution bundle build --> <!DOCTYPE html> <html lang="en">   <head>     <meta charset
+GET    /v3/api-docs                                                   -> HTTP 200  {"openapi":"3.1.0","info":{"title":"AutoStay API","description":"REST API for the AutoStay hotel management sy
+
+== H-08  Cabeceras de seguridad (respuesta 401 de una ruta protegida)
+HTTP/1.1 401 
+WWW-Authenticate: Bearer
+X-Content-Type-Options: nosniff
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+X-Frame-Options: DENY
+(ausentes arriba = no enviadas: Content-Security-Policy, Referrer-Policy, Permissions-Policy, Strict-Transport-Security)
+
+== CORS: origen permitido vs origen no confiable
+Origin http://localhost:5173        -> HTTP/1.1 200  Access-Control-Allow-Origin: http://localhost:5173 
+Origin https://untrusted.example    -> HTTP/1.1 403  
+
+== H-01  La cuenta demo sembrada por la migracion V1 funciona en este entorno
+POST   /api/auth/login                                                -> HTTP 200  {"token":"***REDACTED***"}
+(token de admin obtenido; no se imprime)
+
+== Preparacion: usuario Camarera (sucursal 1) creado por el admin
+POST   /api/admin/users                                               -> HTTP 201  {"id":2,"fullName":"Fictional Housekeeper","username":"QaCamareraProbe","role":"Camarera","branchId":1,"active
+POST   /api/auth/login                                                -> HTTP 200  {"token":"***REDACTED***"}
+
+== Criterio 2  Camarera contra rutas protegidas (esperado 403; las rutas de ingresos aun no existen: ver nota H-11 sobre 401)
+GET    /api/rooms                                                     -> HTTP 403  {"code":"forbidden"}
+GET    /api/branches                                                  -> HTTP 403  {"code":"forbidden"}
+GET    /api/room-types                                                -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/users                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/rooms                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/income                                                    -> HTTP 401  {"code":"unauthorized"}
+GET    /api/ingresos                                                  -> HTTP 401  {"code":"unauthorized"}
+GET    /api/reports/income                                            -> HTTP 401  {"code":"unauthorized"}
+HEAD   /api/rooms                                                     -> HTTP 403  HTTP/1.1 403 
+HEAD   /api/branches                                                  -> HTTP 403  HTTP/1.1 403 
+HEAD   /api/room-types                                                -> HTTP 403  HTTP/1.1 403 
+POST   /api/admin/users                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/rooms                                                     -> HTTP 401  {"code":"unauthorized"}
+
+== Criterio 1  Inyeccion SQL en filtros (esperado 400, o 200 con totalElements 0; nunca 500)
+GET    /api/branches?sort=name;DROP%20TABLE%20branch                  -> HTTP 400  {"code":"invalid_request"}
+GET    /api/branches?direction=ASC;SELECT%20pg_sleep(5)               -> HTTP 400  {"code":"invalid_request"}
+GET    /api/branches?q=%27%20OR%20%271%27%3D%271                      -> HTTP 200  {"content":[],"page":0,"size":20,"totalElements":0,"totalPages":0,"first":true,"last":true}
+GET    /api/admin/users?q=%27%3B%20DROP%20TABLE%20user_account%3B--   -> HTTP 200  {"content":[],"page":0,"size":20,"totalElements":0,"totalPages":0,"first":true,"last":true}
+GET    /api/admin/users?username=admin%27--                           -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/users?sort=password_hash                            -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/rooms?branchId=1&q=%25                              -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/users?size=101                                      -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/users?page=-1                                       -> HTTP 400  {"code":"invalid_request"}
+
+== Errores sin filtrar detalles internos
+GET    /api/admin/users/abc                                           -> HTTP 400  {"code":"invalid_request"}
+POST   /api/admin/users                                               -> HTTP 400  {"code":"invalid_request"}
+PATCH  /api/branches                                                  -> HTTP 401  {"code":"unauthorized"}
+GET    /api/no-existe                                                 -> HTTP 401  {"code":"unauthorized"}
+
+== H-06  Sin limite por IP: 12 logins fallidos seguidos a un usuario inexistente
+codigos: 401 401 401 401 401 401 401 401 401 401 401 401    (ningun 429 => no hay rate limiting)
+
+== H-06  Bloqueo de cuenta como denegacion de servicio: 5 fallos contra 'admin' y luego credencial correcta
+POST   /api/auth/login                                                -> HTTP 401  {"code":"invalid_credentials"}
+(401 con la contrasena correcta = el admin queda bloqueado 10 min por un tercero sin credenciales)
