@@ -209,6 +209,14 @@
         {
           "name": "08 - Consult movement history",
           "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/movements?branchId={{branchId}}&productId={{productId}}&page={{page}}&size={{size}}&sort=movedAt&direction=DESC" }
+        },
+        {
+          "name": "09 - Physical-count correction (signed delta; inspect balance afterward)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}/adjustments",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"quantity\":-2,\"note\":\"Damaged cans counted\"}", "options": { "raw": { "language": "json" } } }
+          }
         }
       ]
     },

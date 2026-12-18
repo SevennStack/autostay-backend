@@ -108,6 +108,8 @@ Run **Inventory - Module 8** after administrator login and before logout. Set `b
 
 Each successful entry request adds units again. The example enters 12 units and then sets the minimum to 15, demonstrating a low-stock alert on a newly initialized balance. Existing balances may yield different results. Use the stock, movement and unresolved-alert queries to inspect the outcome. Replenishment to at least the minimum resolves alerts automatically while retaining history. See [Inventory](inventory.md) for the complete API, concurrency and order integration contract.
 
+Request 09 records a physical-count ADJUSTMENT: a nonzero signed integer delta with a required note. A negative result is rejected with `400 negative_stock`. Repeating a successful adjustment applies the delta again. Balance responses now include `categoryName`; use request 03 to inspect the updated stock after a correction.
+
 The remaining rooms/user handoffs in `docs` are included for the documentation teammate. [Backend module assessment](backend-module-assessment.md) records why inventory was selected and what remains for the other assigned modules.
 
 ## Real-time room board

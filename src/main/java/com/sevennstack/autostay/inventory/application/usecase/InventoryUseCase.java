@@ -103,6 +103,27 @@ public class InventoryUseCase {
         return movement;
     }
 
+    /** Applies a signed physical-count difference without replacing or deleting movement history. */
+    @Transactional
+    public InventoryMovement adjust(AuthenticatedUser actor, int branchId, int productId, int quantity, String note) {
+        requireAdministrator(actor);
+        requireIds(branchId, productId);
+        if (quantity == 0) throw new InvalidRequestException();
+        note = normalizeNote(note);
+        if (note == null) throw new InvalidRequestException();
+        StockItem stock = find(branchId, productId, true);
+        long adjusted = (long) stock.stock() + quantity;
+        if (adjusted < 0) throw new InvalidRequestException("negative_stock");
+        if (adjusted > Integer.MAX_VALUE) throw new ConflictException("stock_limit_exceeded");
+        var now = clock.instant();
+        // Physical corrections also apply to inactive products whose units still exist in a branch.
+        inventoryRepository.setStock(branchId, productId, (int) adjusted);
+        var movement = inventoryMovementRepository.create(branchId, productId, MovementType.ADJUSTMENT,
+                quantity, null, actor.userId(), now, note);
+        inventoryRepository.reconcileAlerts(branchId, productId, now);
+        return movement;
+    }
+
     /** Called by orders after saving its item, inside the same transaction. No HTTP exit endpoint. */
     @Transactional(propagation = Propagation.MANDATORY)
     public InventoryMovement deductForOrder(AuthenticatedUser actor, int orderItemId) {

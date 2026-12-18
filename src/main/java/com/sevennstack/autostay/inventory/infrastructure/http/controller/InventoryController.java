@@ -7,6 +7,7 @@ import com.sevennstack.autostay.inventory.infrastructure.http.dto.InventoryMovem
 import com.sevennstack.autostay.inventory.infrastructure.http.dto.MinimumStockRequest;
 import com.sevennstack.autostay.inventory.infrastructure.http.dto.StockAlertResponse;
 import com.sevennstack.autostay.inventory.infrastructure.http.dto.StockEntryRequest;
+import com.sevennstack.autostay.inventory.infrastructure.http.dto.StockAdjustmentRequest;
 import com.sevennstack.autostay.inventory.infrastructure.http.dto.StockItemResponse;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
@@ -39,7 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Inventory", description = "Administrator stock balances, entries, movement history and low-stock alerts by branch.")
 @SecurityRequirement(name = "bearerAuth")
 @ApiResponses({
-        @ApiResponse(responseCode = "400", description = "invalid_request or branch_required",
+        @ApiResponse(responseCode = "400", description = "invalid_request, branch_required or negative_stock",
                 content = @Content(schema = @Schema(implementation = ApiError.class))),
         @ApiResponse(responseCode = "401", description = "Missing or expired bearer token",
                 content = @Content(schema = @Schema(implementation = ApiError.class))),
@@ -121,6 +122,17 @@ public class InventoryController {
             @PathVariable int branchId, @PathVariable int productId, @Valid @RequestBody StockEntryRequest request) {
         return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(InventoryMovementResponse.from(
                 inventoryUseCase.enter(actor, branchId, productId, request.quantity(), request.note())));
+    }
+
+    @PostMapping("/{branchId}/{productId}/adjustments")
+    @Operation(summary = "Correct stock by a signed physical-count difference",
+            description = "Administrator only. Quantity must be a nonzero integer and note is required (maximum 200 characters). Updates the locked stock balance, records ADJUSTMENT and reconciles alerts atomically. Negative resulting stock returns 400 negative_stock; overflow returns 409 stock_limit_exceeded. Inactive products may be physically reconciled. Returns the movement; read the balance endpoint for the new stock and categoryName.")
+    @ApiResponse(responseCode = "201", description = "Physical-count adjustment recorded", useReturnTypeSchema = true)
+    public ResponseEntity<InventoryMovementResponse> adjust(
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable int branchId, @PathVariable int productId, @Valid @RequestBody StockAdjustmentRequest request) {
+        return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(InventoryMovementResponse.from(
+                inventoryUseCase.adjust(actor, branchId, productId, request.quantityAsInt(), request.note())));
     }
 
     private <T> ResponseEntity<T> ok(T body) {
