@@ -1,0 +1,187 @@
+Sondeo EA-05  2026-12-18T13:40:46-06:00  objetivo=http://localhost:18080
+
+== H-02  Swagger/OpenAPI sin autenticacion (en produccion deberia ser 401/404)
+GET    /swagger-ui/index.html                                         -> HTTP 200  <!-- HTML for static distribution bundle build --> <!DOCTYPE html> <html lang="en">   <head>     <meta charset
+GET    /v3/api-docs                                                   -> HTTP 200  {"openapi":"3.1.0","info":{"title":"AutoStay API","description":"REST API for the AutoStay hotel management sy
+
+== H-08  Cabeceras de seguridad (respuesta 401 de una ruta protegida)
+HTTP/1.1 401 
+WWW-Authenticate: Bearer
+X-Content-Type-Options: nosniff
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+X-Frame-Options: DENY
+(ausentes arriba = no enviadas: Content-Security-Policy, Referrer-Policy, Permissions-Policy, Strict-Transport-Security)
+
+== CORS: origen permitido vs origen no confiable
+Origin http://localhost:5173        -> HTTP/1.1 200  Access-Control-Allow-Origin: http://localhost:5173 
+Origin https://untrusted.example    -> HTTP/1.1 403  
+
+== H-01  La cuenta demo sembrada por la migracion V1 funciona en este entorno
+POST   /api/auth/login                                                -> HTTP 200  {"token":"***REDACTED***"}
+(token de admin obtenido; no se imprime)
+
+== Preparacion: usuario Camarera (sucursal 1) creado por el admin
+POST   /api/admin/users                                               -> HTTP 201  {"id":24,"fullName":"Fictional Housekeeper","username":"QaCamareraProbe","role":"Camarera","branchId":1,"activ
+POST   /api/auth/login                                                -> HTTP 200  {"token":"***REDACTED***"}
+
+== Criterio 2  Camarera contra rutas protegidas (esperado 403; las rutas de ingresos aun no existen: ver nota H-11 sobre 401)
+GET    /api/rooms                                                     -> HTTP 403  {"code":"forbidden"}
+GET    /api/branches                                                  -> HTTP 403  {"code":"forbidden"}
+GET    /api/room-types                                                -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/users                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/rooms                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/income                                                    -> HTTP 401  {"code":"unauthorized"}
+GET    /api/ingresos                                                  -> HTTP 401  {"code":"unauthorized"}
+GET    /api/reports/income                                            -> HTTP 401  {"code":"unauthorized"}
+HEAD   /api/rooms                                                     -> HTTP 403  HTTP/1.1 403 
+HEAD   /api/branches                                                  -> HTTP 403  HTTP/1.1 403 
+HEAD   /api/room-types                                                -> HTTP 403  HTTP/1.1 403 
+POST   /api/admin/users                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/rooms                                                     -> HTTP 401  {"code":"unauthorized"}
+
+== Preparacion: usuario Recepcionista (sucursal 1)
+POST   /api/admin/users                                               -> HTTP 201  {"id":25,"fullName":"Fictional Receptionist","username":"QaRecepcionistaProbe","role":"Recepcionista","branchI
+POST   /api/auth/login                                                -> HTTP 200  {"token":"***REDACTED***"}
+
+== Criterio 2  Rutas de precios y sucursales (anadidas despues de la 1a revision)
+# POST /api/pricing/quote solo tiene la regla por defecto authenticated(); el rol se valida en el caso de uso
+POST   /api/pricing/quote                                             -> HTTP 403  {"code":"forbidden"}
+POST   /api/pricing/quote                                             -> HTTP 404  {"code":"pricing_configuration_not_found"}
+POST   /api/pricing/quote                                             -> HTTP 401  {"code":"unauthorized"}
+# tarifas y sucursales de administracion: solo Administrador
+GET    /api/admin/rates                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/rates                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/rates/catalog                                       -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/rates/catalog                                       -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/rates/room-types/1                                  -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/rates/room-types/1                                  -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/branches                                            -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/branches                                            -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/branches/1                                          -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/branches/1                                          -> HTTP 403  {"code":"forbidden"}
+PUT    /api/admin/rates                                               -> HTTP 403  {"code":"forbidden"}
+POST   /api/admin/branches                                            -> HTTP 403  {"code":"forbidden"}
+DELETE /api/admin/branches/1                                          -> HTTP 403  {"code":"forbidden"}
+# La recepcionista ve solo su sucursal
+GET    /api/branches                                                  -> HTTP 200  {"content":[{"id":1,"name":"Sucursal Central"}],"page":0,"size":20,"totalElements":1,"totalPages":1,"first":tr
+GET    /api/rooms?branchId=2                                          -> HTTP 403  {"code":"forbidden"}
+
+== Criterio 1  Tarifas y cotizacion: valores invalidos (esperado 400)
+PUT    /api/admin/rates                                               -> HTTP 400  {"code":"invalid_request"}
+PUT    /api/admin/rates                                               -> HTTP 400  {"code":"invalid_request"}
+PUT    /api/admin/rates                                               -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/rates/catalog?sort=amount;DROP%20TABLE%20rate       -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/rates/catalog?direction=ASC;SELECT%20pg_sleep(5)    -> HTTP 400  {"code":"invalid_request"}
+# H-14: fechas extremas en la cotizacion (esperado 4xx; un 500 es hallazgo)
+POST   /api/pricing/quote                                             -> HTTP 401  {"code":"unauthorized"}
+POST   /api/pricing/quote                                             -> HTTP 404  {"code":"pricing_configuration_not_found"}
+
+== H-04 / H-13  Un cambio de tarifa por la API: el administrador queda registrado en audit_log? (ver schema-check)
+PUT    /api/admin/rates/room-types/1                                  -> HTTP 200  {"roomType":{"id":1,"name":"Estándar","description":"Cama matrimonial y garaje privado"},"stayShifts":[{"id":
+
+== Criterio 1  Inyeccion SQL en filtros (esperado 400, o 200 con totalElements 0; nunca 500)
+GET    /api/branches?sort=name;DROP%20TABLE%20branch                  -> HTTP 400  {"code":"invalid_request"}
+GET    /api/branches?direction=ASC;SELECT%20pg_sleep(5)               -> HTTP 400  {"code":"invalid_request"}
+GET    /api/branches?q=%27%20OR%20%271%27%3D%271                      -> HTTP 200  {"content":[],"page":0,"size":20,"totalElements":0,"totalPages":0,"first":true,"last":true}
+GET    /api/admin/users?q=%27%3B%20DROP%20TABLE%20user_account%3B--   -> HTTP 200  {"content":[],"page":0,"size":20,"totalElements":0,"totalPages":0,"first":true,"last":true}
+GET    /api/admin/users?username=admin%27--                           -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/users?sort=password_hash                            -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/rooms?branchId=1&q=%25                              -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/users?size=101                                      -> HTTP 400  {"code":"invalid_request"}
+GET    /api/admin/users?page=-1                                       -> HTTP 400  {"code":"invalid_request"}
+
+== Errores sin filtrar detalles internos
+GET    /api/admin/users/abc                                           -> HTTP 400  {"code":"invalid_request"}
+POST   /api/admin/users                                               -> HTTP 400  {"code":"invalid_request"}
+PATCH  /api/branches                                                  -> HTTP 401  {"code":"unauthorized"}
+GET    /api/no-existe                                                 -> HTTP 401  {"code":"unauthorized"}
+
+== H-01  Cuentas demo sembradas por V23/V25 con una clave publica (QA_DEMO_PASSWORD, la del repositorio)
+login gerente    -> HTTP 200
+login gerente1   -> HTTP 200
+login gerente2   -> HTTP 200
+login recep1m    -> HTTP 200
+login recep2t    -> HTTP 200
+login camarera1a -> HTTP 200
+login cocina1    -> HTTP 200
+
+== Criterio 4/5  Flujo real: check-in con placa PQA1234, visibilidad por rol, check-out, anulacion del pago
+habitacion libre: 6   caja abierta de recep1m: 124
+POST   /api/stays/check-in                                            -> HTTP 201  {"stayId":1423,"roomId":6,"customerId":601,"stayShiftId":1,"checkInAt":"2026-12-18T19:40:53.067285122Z","sched
+R1  tablero de la habitacion 6 -> HTTP 200  placa visible: P***234
+M1  tablero de la habitacion 6 -> HTTP 200  placa visible: P***234
+M2  tablero de la habitacion 6 -> HTTP 200  placa visible: P***234
+HK  tablero de la habitacion 6 -> HTTP 403  placa visible: (sin cuerpo)
+KT  tablero de la habitacion 6 -> HTTP 403  placa visible: (sin cuerpo)
+# vista previa del check-out: placa completa solo para la Recepcionista
+R1  GET /api/stays/1423/checkout-preview -> HTTP 200  plate=PQA1234
+M1  GET /api/stays/1423/checkout-preview -> HTTP 403  plate=None
+HK  GET /api/stays/1423/checkout-preview -> HTTP 403  plate=None
+KT  GET /api/stays/1423/checkout-preview -> HTTP 403  plate=None
+POST   /api/stays/1423/check-out                                      -> HTTP 200  {"stayId":1423,"roomId":6,"status":"COMPLETED","checkOutAt":"2026-12-18T19:40:53.638970786Z","charge":{"charge
+cargo 1420, pago 1656
+# otro rol/sucursal intentando anular ese pago (esperado 403/404, nunca 200)
+POST   /api/payments/1656/void                                        -> HTTP 403  {"code":"forbidden"}
+POST   /api/payments/1656/void                                        -> HTTP 403  {"code":"forbidden"}
+# H-16: la recepcionista anula el pago del check-out sin motivo (el endpoint no recibe cuerpo)
+POST   /api/payments/1656/void                                        -> HTTP 200  {"payment":{"paymentId":1656,"chargeId":1420,"reservationId":null,"cashRegisterShiftId":124,"paymentMethodCode
+tras anular: cargo ISSUED | saldo pendiente 145.2 | pago anulado True
+# H-16: intentar cobrar el saldo pendiente (esperado: ya no se puede, la estancia esta COMPLETED)
+POST   /api/payments/charges/1420                                     -> HTTP 409  {"code":"charge_not_payable"}
+# H-18/H-17: segundo intento de anulacion por la recepcionista de otra sucursal sobre el pago ya anulado (409 antes del 403 = oraculo)
+POST   /api/payments/1656/void                                        -> HTTP 409  {"code":"payment_already_voided"}
+POST   /api/payments/999999/void                                      -> HTTP 404  {"code":"payment_not_found"}
+# las placas completas tambien salen de /api/reservations (Recepcionista y Gerente)
+GET    /api/reservations                                              -> HTTP 200  {"content":[{"id":28,"branchId":1,"roomId":8,"roomNumber":"108","roomType":"Jacuzzi","customerId":386,"plate":
+GET    /api/reservations                                              -> HTTP 403  {"code":"forbidden"}
+GET    /api/reservations                                              -> HTTP 403  {"code":"forbidden"}
+
+== Criterio 2  Rol equivocado con cuentas reales (esperado 403)
+GET    /api/cash-registers                                            -> HTTP 403  {"code":"forbidden"}
+GET    /api/charges                                                   -> HTTP 403  {"code":"forbidden"}
+GET    /api/orders                                                    -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/users                                               -> HTTP 403  {"code":"forbidden"}
+GET    /api/admin/inventory                                           -> HTTP 403  {"code":"forbidden"}
+GET    /api/cleaning-tasks                                            -> HTTP 403  {"code":"forbidden"}
+GET    /api/kitchen/orders                                            -> HTTP 403  {"code":"forbidden"}
+GET    /api/cleaning-tasks/mine                                       -> HTTP 403  {"code":"forbidden"}
+GET    /api/kitchen/orders                                            -> HTTP 403  {"code":"forbidden"}
+POST   /api/payments/999999/void                                      -> HTTP 403  {"code":"forbidden"}
+POST   /api/payments/999999/void                                      -> HTTP 403  {"code":"forbidden"}
+
+== H-17  Caja: el rol se valida despues de buscar el registro (403 si existe, 404 si no)
+GET    /api/cash-registers/999999                                     -> HTTP 404  {"code":"cash_register_not_found"}
+GET    /api/cash-registers/1                                          -> HTTP 403  {"code":"forbidden"}
+POST   /api/cash-registers/999999/close                               -> HTTP 404  {"code":"cash_register_not_found"}
+
+== Sucursales: gerente de la sucursal 2 (tablero de otra sucursal: 200 por diseno; caja/cobros/reservas: solo los de SU sucursal)
+GET    /api/rooms?branchId=1                                          -> HTTP 200  {"content":[{"id":1,"branchId":1,"number":"101","garageNumber":"G01","roomType":"Estándar","status":"OCCUPIED
+GET    /api/cash-registers                                            -> HTTP 200  {"content":[{"id":121,"branchId":2,"userId":10,"cashierName":"Recepcionista Tarde (Suc. 2)","staffShiftId":2,"
+GET    /api/charges                                                   -> HTTP 200  {"content":[{"chargeId":630,"receiptNumber":"CHG-8BFE70CA9D2D6D1D","chargedAt":"2026-12-18T03:11:00Z","roomNum
+GET    /api/reservations                                              -> HTTP 200  {"content":[{"id":51,"branchId":2,"roomId":17,"roomNumber":"105","roomType":"Estándar","customerId":177,"plat
+
+== H-11 / H-14  Errores con token valido (esperado 404/405/4xx; un 401 indica error de despacho enmascarado)
+GET    /api/no-such-route                                             -> HTTP 401  {"code":"unauthorized"}
+PATCH  /api/branches                                                  -> HTTP 401  {"code":"unauthorized"}
+POST   /api/pricing/quote                                             -> HTTP 401  {"code":"unauthorized"}
+
+== Criterio 2/3  Credenciales solo por cabecera: ?access_token= y cookie (esperado 401)
+GET /api/rooms/events?access_token=...  -> HTTP 401
+GET /api/auth/me con cookie              -> HTTP 401
+
+== H-18  SSE: tope global de conexiones (100) sin limite por usuario
+otro usuario (gerente1) con 100 flujos abiertos de recep1m -> HTTP 409  (409 = una sola cuenta agota el canal)
+flujos de recep1m:     100 200 
+
+== H-19  Reserva a anos vista bloquea la habitacion (en el stack desechable)
+POST   /api/reservations                                              -> HTTP 201  {"id":130,"branchId":1,"roomId":8,"roomNumber":"108","roomType":"Jacuzzi","customerId":602,"plate":null,"anony
+estado de la habitacion 8 tras reservar para 2100-01-01: RESERVED
+# H-20: anonymousCode acepta marcado HTML (check-in en otra habitacion libre)
+POST   /api/stays/check-in                                            -> HTTP 201  {"stayId":1424,"roomId":9,"customerId":603,"stayShiftId":1,"checkInAt":"2026-12-18T19:41:24.883137590Z","sched
+
+== H-06  Sin limite por IP: 12 logins fallidos seguidos a un usuario inexistente
+codigos: 401 401 401 401 401 401 401 401 401 401 401 401    (ningun 429 => no hay rate limiting)
+
+== H-06  Bloqueo de cuenta como denegacion de servicio: 5 fallos contra 'admin' y luego credencial correcta
+POST   /api/auth/login                                                -> HTTP 401  {"code":"invalid_credentials"}
+(401 con la contrasena correcta = el admin queda bloqueado 10 min por un tercero sin credenciales)

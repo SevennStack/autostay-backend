@@ -1,0 +1,22 @@
+rules:
+  - id: autostay.token-in-query-param
+    languages: [java]
+    severity: ERROR
+    message: >-
+      El parametro de consulta `$X` parece llevar una credencial. Los tokens van solo en la cabecera
+      Authorization: una URL queda en logs de proxy, historial del navegador y cabecera Referer. El canal SSE
+      del tablero ya usa fetch con cabecera por esta razon (criterio 2/3 de EA-05).
+    metadata:
+      category: security
+      cwe: "CWE-598: Use of GET Request Method With Sensitive Query Strings"
+      owasp: "A02:2021 - Cryptographic Failures"
+    patterns:
+      - pattern-either:
+          - pattern: $RET $M(..., @RequestParam(...) $T $X, ...) { ... }
+          - pattern: $RET $M(..., @RequestParam $T $X, ...) { ... }
+      - metavariable-regex:
+          metavariable: $X
+          regex: '(?i)^(token|access_?token|auth(orization)?|api_?key|jwt|secret|password)$'
+    paths:
+      include:
+        - "src/main/java/**"

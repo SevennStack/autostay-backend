@@ -1,6 +1,8 @@
 package com.sevennstack.autostay.billing.application.usecase;
 
 import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
+import com.sevennstack.autostay.billing.domain.dto.ChargePreview;
+import com.sevennstack.autostay.billing.domain.dto.ChargePreviewCommand;
 import com.sevennstack.autostay.billing.domain.dto.ChargeDetails;
 import com.sevennstack.autostay.billing.domain.dto.ChargeDraft;
 import com.sevennstack.autostay.billing.domain.dto.ChargeQuery;
@@ -122,6 +124,71 @@ public class BillingUseCase {
         return charge.get();
     }
 
+    /** Checks whether a stay already has an issued charge before new orders are accepted.
+     *
+     * @param actor authenticated receptionist coordinating the stay
+     * @param stayId active stay identifier
+     * @return whether an issued charge exists
+     */
+    public boolean hasIssuedChargeForStay(AuthenticatedUser actor, int stayId) {
+        requireCashier(actor);
+        if (stayId < 1) {
+            throw new InvalidRequestException();
+        }
+        return billingRepository.hasIssuedCharge(stayId, actor.branchId());
+    }
+
+    /** Loads the issued charge for reuse by a later partial-payment checkout attempt.
+     *
+     * @param actor authenticated receptionist
+     * @param stayId active stay identifier
+     * @return issued charge if one exists in the actor's branch
+     */
+    @Transactional
+    public Optional<ChargeResult> findIssuedChargeForStay(AuthenticatedUser actor, int stayId) {
+        requireCashier(actor);
+        if (stayId < 1) {
+            throw new InvalidRequestException();
+        }
+        return billingRepository.findIssuedChargeForStay(stayId, actor.branchId());
+    }
+
+    /** Calculates a checkout preview without locking or persisting financial records.
+     *
+     * @param command trusted backend checkout and financial context
+     * @param actor authenticated cashier requesting the preview
+     * @return authoritative calculation using the stay's historical prices
+     */
+    @Transactional(readOnly = true)
+    public ChargePreview previewCharge(ChargePreviewCommand command, AuthenticatedUser actor) {
+        requireCashier(actor);
+        validatePreviewCommand(command);
+        if (command.checkOutAt().isAfter(clock.instant())) {
+            throw new InvalidRequestException("checkout_time_must_not_be_in_the_future");
+        }
+
+        Optional<ChargeStayContext> stayContext = billingRepository.findStayForPreview(command.stayId());
+        if (stayContext.isEmpty()) {
+            throw new ResourceNotFoundException("stay_not_found");
+        }
+        ChargeStayContext stay = stayContext.get();
+        validateStay(stay, command.checkOutAt(), actor);
+        ChargeCalculation calculation = calculateCharge(stay, command.checkOutAt(),
+                command.consumptionAmount(), command.appliedDeposit());
+        StayPricingCalculation pricing = calculation.pricing();
+        StayPriceBreakdown price = pricing.breakdown();
+
+        return new ChargePreview(stay.stayId(), stay.roomNumber(), stay.roomTypeName(),
+                stay.stayShiftCode(), stay.stayShiftName(), stay.plate(), stay.anonymousCode(),
+                stay.checkInAt(), stay.scheduledEndAt(),
+                command.checkOutAt(), pricing.stayedMinutes(), pricing.graceMinutes(), pricing.overtimeMinutes(),
+                toDatabaseInteger(price.overtimeIntervals()), pricing.intervalMinutes(),
+                price.appliedOvertimeHourlyRate(), price.appliedShiftPrice(), stay.surchargePercentage(),
+                price.overtimeCharge(), calculation.visitCount(), calculation.discountPercentage(),
+                calculation.discountAmount(), calculation.appliedDeposit(), calculation.consumptionAmount(),
+                calculation.total());
+    }
+
     /** Creates one final charge without completing the stay or processing payment.
      *
      * @param command trusted backend checkout and financial context
@@ -151,33 +218,22 @@ public class BillingUseCase {
                 command.cashRegisterShiftId(), actor.userId(), stay.branchId())) {
             throw new ConflictException("cash_register_shift_unavailable");
         }
-        if (billingRepository.hasIssuedCharge(stay.stayId())) {
+        if (billingRepository.hasIssuedCharge(stay.stayId(), stay.branchId())) {
             throw new ConflictException("charge_already_issued");
         }
 
-        StayPriceBreakdown price = calculateStayPrice(stay, command.checkOutAt());
-        long visitCount = countVisits(stay);
-        MonthlyVisitDiscountConfiguration discountConfiguration =
-                billingRepository.findMonthlyVisitDiscountConfiguration();
-        BigDecimal lodgingSubtotal = price.totalPrice();
-        var discount = visitDiscountCalculator.calculate(lodgingSubtotal, visitCount, discountConfiguration);
-
-        BigDecimal consumptionAmount = toCurrency(command.consumptionAmount());
-        BigDecimal appliedDeposit = toCurrency(command.appliedDeposit());
-        BigDecimal total = toCurrency(lodgingSubtotal.subtract(discount.discountAmount())
-                .add(consumptionAmount).subtract(appliedDeposit));
-        if (total.signum() < 0) {
-            throw new InvalidRequestException("applied_deposit_exceeds_charge");
-        }
+        ChargeCalculation calculation = calculateCharge(stay, command.checkOutAt(),
+                command.consumptionAmount(), command.appliedDeposit());
+        StayPriceBreakdown price = calculation.pricing().breakdown();
 
         // Persist only after the complete calculation and all operational checks succeed.
         int overtimeIntervals = toDatabaseInteger(price.overtimeIntervals());
-        int overtimeMinutes = calculateOvertimeMinutes(stay, command.checkOutAt());
         ChargeDraft draft = new ChargeDraft(receiptNumberGenerator.generate(), stay.stayId(),
                 command.cashRegisterShiftId(), actor.userId(), chargedAt, price.appliedShiftPrice(),
-                overtimeMinutes, overtimeIntervals, price.overtimeCharge(), consumptionAmount, discount.discountPercentage(),
-                discount.discountAmount(), appliedDeposit, total);
-        return billingRepository.saveCharge(draft, visitCount);
+                calculation.pricing().overtimeMinutes(), overtimeIntervals, price.overtimeCharge(),
+                calculation.consumptionAmount(), calculation.discountPercentage(),
+                calculation.discountAmount(), calculation.appliedDeposit(), calculation.total());
+        return billingRepository.saveCharge(draft, calculation.visitCount());
     }
 
     /** Verifies that only a receptionist with a branch assignment can create a checkout charge.
@@ -225,6 +281,15 @@ public class BillingUseCase {
         }
     }
 
+    /** Validates backend-owned values for a read-only charge preview. */
+    private void validatePreviewCommand(ChargePreviewCommand command) {
+        if (command == null || command.stayId() < 1 || command.checkOutAt() == null
+                || command.consumptionAmount() == null || command.appliedDeposit() == null
+                || command.consumptionAmount().signum() < 0 || command.appliedDeposit().signum() < 0) {
+            throw new InvalidRequestException();
+        }
+    }
+
     /** Checks the stay status, branch, dates, and historical rate relationships.
      *
      * @param stay loaded historical context
@@ -260,18 +325,42 @@ public class BillingUseCase {
      * @param checkOutAt server-generated check-out instant
      * @return priced shift and overtime breakdown
      */
-    private StayPriceBreakdown calculateStayPrice(ChargeStayContext stay, Instant checkOutAt) {
+    private StayPricingCalculation calculateStayPrice(ChargeStayContext stay, Instant checkOutAt) {
         LocalDateTime checkIn = LocalDateTime.ofInstant(stay.checkInAt(), businessTimeZone);
         LocalDateTime checkOut = LocalDateTime.ofInstant(checkOutAt, businessTimeZone);
         Duration shiftDuration = Duration.between(stay.checkInAt(), stay.scheduledEndAt());
         BigDecimal surchargeRate = stay.surchargePercentage().movePointLeft(2);
-        Duration gracePeriod = Duration.ofMinutes(
-                configurationReader.requirePositiveInteger(GRACE_PERIOD_MINUTES_KEY));
-        Duration overtimeInterval = Duration.ofMinutes(
-                configurationReader.requirePositiveInteger(OVERTIME_INTERVAL_MINUTES_KEY));
+        int graceMinutes = configurationReader.requirePositiveInteger(GRACE_PERIOD_MINUTES_KEY);
+        int intervalMinutes = configurationReader.requirePositiveInteger(OVERTIME_INTERVAL_MINUTES_KEY);
+        Duration gracePeriod = Duration.ofMinutes(graceMinutes);
+        Duration overtimeInterval = Duration.ofMinutes(intervalMinutes);
         StayPricingInput input = new StayPricingInput(checkIn, checkOut, shiftDuration, stay.shiftPrice(),
                 stay.overtimeHourlyRate(), surchargeRate, gracePeriod, overtimeInterval);
-        return stayPriceCalculator.calculate(input);
+        StayPriceBreakdown breakdown = stayPriceCalculator.calculate(input);
+        int stayedMinutes = toDatabaseInteger(Duration.between(stay.checkInAt(), checkOutAt).toMinutes());
+        int overtimeMinutes = calculateOvertimeMinutes(stay, checkOutAt);
+        return new StayPricingCalculation(breakdown, stayedMinutes, graceMinutes,
+                overtimeMinutes, intervalMinutes);
+    }
+
+    /** Shares authoritative pricing, visit-discount, and total calculations between preview and charge. */
+    private ChargeCalculation calculateCharge(ChargeStayContext stay, Instant checkOutAt,
+            BigDecimal consumptionValue, BigDecimal depositValue) {
+        StayPricingCalculation pricing = calculateStayPrice(stay, checkOutAt);
+        long visitCount = countVisits(stay);
+        MonthlyVisitDiscountConfiguration discountConfiguration =
+                billingRepository.findMonthlyVisitDiscountConfiguration();
+        BigDecimal lodgingSubtotal = pricing.breakdown().totalPrice();
+        var discount = visitDiscountCalculator.calculate(lodgingSubtotal, visitCount, discountConfiguration);
+        BigDecimal consumptionAmount = toCurrency(consumptionValue);
+        BigDecimal appliedDeposit = toCurrency(depositValue);
+        BigDecimal total = toCurrency(lodgingSubtotal.subtract(discount.discountAmount())
+                .add(consumptionAmount).subtract(appliedDeposit));
+        if (total.signum() < 0) {
+            throw new InvalidRequestException("applied_deposit_exceeds_charge");
+        }
+        return new ChargeCalculation(pricing, visitCount, consumptionAmount, discount.discountPercentage(),
+                discount.discountAmount(), appliedDeposit, total);
     }
 
     /** Counts completed stays in the check-in month and adds the current stay once.
@@ -321,5 +410,16 @@ public class BillingUseCase {
      */
     private BigDecimal toCurrency(BigDecimal amount) {
         return amount.setScale(CURRENCY_SCALE, RoundingMode.HALF_UP);
+    }
+
+    /** Holds one shared result used by persisted charges and read-only previews. */
+    private record ChargeCalculation(StayPricingCalculation pricing, long visitCount,
+            BigDecimal consumptionAmount, BigDecimal discountPercentage,
+            BigDecimal discountAmount, BigDecimal appliedDeposit, BigDecimal total) {
+    }
+
+    /** Holds configured timing values and the calculated historical price breakdown. */
+    private record StayPricingCalculation(StayPriceBreakdown breakdown, int stayedMinutes,
+            int graceMinutes, int overtimeMinutes, int intervalMinutes) {
     }
 }

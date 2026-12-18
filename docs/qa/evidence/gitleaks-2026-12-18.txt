@@ -1,0 +1,4 @@
+gitleaks --log-opts=--all repo=autostay-backend 2026-12-18T13:45:41-06:00
+7:45PM INF 52 commits scanned.
+7:45PM INF scanned ~2647722 bytes (2.65 MB) in 757ms
+7:45PM INF no leaks found

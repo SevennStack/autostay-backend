@@ -144,7 +144,8 @@ public class CashRegisterUseCase {
         // Keep gross payments, refunds, and the net expected drawer amount visible to the client.
         CashMovementSummary movements = cashRegisterRepository.calculateCashMovements(id);
         return new CashRegisterSummary(register.id(), register.openedAt(), register.openingAmount(),
-                movements.cashPayments(), movements.cashRefunds(), movements.expectedCash());
+                movements.cashPayments(), movements.cashRefunds(), movements.expectedCash(),
+                movements.paymentMethodBreakdown());
     }
 
     /** Closes an open register and stores the expected-versus-declared cash reconciliation.

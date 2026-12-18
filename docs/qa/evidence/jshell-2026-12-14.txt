@@ -1,0 +1,13 @@
+mismo password, hashes distintos (sal aleatoria): true
+prefijo/costo: $2a$12$  longitud: 60
+verifica correcto/incorrecto: true/false
+token 43 chars url-safe, distintos: true true
+digest != token y 64 hex: true true
+UserSort.fromField("id; DROP TABLE user_account") -> InvalidRequestException (rechazado)
+RoomSort.fromField("id; DROP TABLE user_account") -> InvalidRequestException (rechazado)
+UserSort.fromField("password_hash") -> InvalidRequestException (rechazado)
+RoomSort.fromField("password_hash") -> InvalidRequestException (rechazado)
+UserSort.fromField("username DESC") -> InvalidRequestException (rechazado)
+RoomSort.fromField("username DESC") -> InvalidRequestException (rechazado)
+UserSort.fromField("ID") -> InvalidRequestException (rechazado)
+RoomSort.fromField("ID") -> InvalidRequestException (rechazado)

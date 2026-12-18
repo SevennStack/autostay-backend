@@ -141,7 +141,7 @@ public class CashRegisterController {
      */
     @GetMapping("/{id}/summary")
     @Operation(operationId = "previewCashRegisterClose", summary = "Preview expected cash before closing",
-            description = "Returns the opening float and non-voided cash payments. The close operation recalculates the total before saving the reconciliation.")
+            description = "Returns the opening float, cash totals, and payment/refund totals by method. Only cash methods affect expectedCash; close recalculates the drawer total before saving.")
     @ApiResponse(responseCode = "200", description = "Cash-register summary", useReturnTypeSchema = true)
     public ResponseEntity<CashRegisterSummaryResponse> previewClose(
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,

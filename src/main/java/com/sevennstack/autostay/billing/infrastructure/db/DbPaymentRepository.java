@@ -57,6 +57,23 @@ public class DbPaymentRepository implements PaymentRepository {
 
     /** {@inheritDoc} */
     @Override
+    public Optional<ChargePaymentTarget> findCharge(int chargeId) {
+        List<ChargePaymentTarget> matches = jdbcTemplate.query("""
+                SELECT c.id, c.receipt_number, c.stay_id, r.branch_id, c.status AS charge_status,
+                       s.status AS stay_status, c.total
+                FROM charge c
+                JOIN stay s ON s.id = c.stay_id
+                JOIN room r ON r.id = s.room_id
+                WHERE c.id = ?
+                """, CHARGE_TARGET_MAPPER, chargeId);
+        if (matches.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(matches.getFirst());
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public Optional<ReservationPaymentTarget> findReservationForUpdate(int reservationId) {
         List<ReservationPaymentTarget> matches = jdbcTemplate.query("""
                 SELECT rsv.id, room.branch_id, rsv.status, rsv.deposit_amount
@@ -64,6 +81,21 @@ public class DbPaymentRepository implements PaymentRepository {
                 JOIN room ON room.id = rsv.room_id
                 WHERE rsv.id = ?
                 FOR UPDATE OF rsv
+                """, RESERVATION_TARGET_MAPPER, reservationId);
+        if (matches.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(matches.getFirst());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<ReservationPaymentTarget> findReservation(int reservationId) {
+        List<ReservationPaymentTarget> matches = jdbcTemplate.query("""
+                SELECT rsv.id, room.branch_id, rsv.status, rsv.deposit_amount
+                FROM reservation rsv
+                JOIN room ON room.id = rsv.room_id
+                WHERE rsv.id = ?
                 """, RESERVATION_TARGET_MAPPER, reservationId);
         if (matches.isEmpty()) {
             return Optional.empty();
@@ -88,6 +120,21 @@ public class DbPaymentRepository implements PaymentRepository {
                 SELECT COALESCE(SUM(amount), 0)
                 FROM payment
                 WHERE reservation_id = ? AND voided = FALSE
+                """, BigDecimal.class, reservationId);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public BigDecimal sumNetPaymentsForReservation(int reservationId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(payment.amount - COALESCE(refunds.total, 0)), 0)
+                FROM payment
+                LEFT JOIN (
+                    SELECT payment_id, SUM(amount) AS total
+                    FROM payment_refund
+                    GROUP BY payment_id
+                ) refunds ON refunds.payment_id = payment.id
+                WHERE payment.reservation_id = ? AND payment.voided = FALSE
                 """, BigDecimal.class, reservationId);
     }
 

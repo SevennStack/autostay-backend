@@ -1,5 +1,6 @@
 package com.sevennstack.autostay.orders.application.usecase;
 
+import com.sevennstack.autostay.billing.application.usecase.BillingUseCase;
 import com.sevennstack.autostay.inventory.application.usecase.InventoryUseCase;
 import com.sevennstack.autostay.inventory.domain.dto.StockAlert;
 import com.sevennstack.autostay.orders.application.model.KitchenOrderStatusResult;
@@ -10,6 +11,8 @@ import com.sevennstack.autostay.orders.domain.dto.OrderItemDetails;
 import com.sevennstack.autostay.orders.domain.dto.OrderState;
 import com.sevennstack.autostay.orders.domain.dto.ProductDetails;
 import com.sevennstack.autostay.orders.domain.dto.StayOrderTarget;
+import com.sevennstack.autostay.orders.domain.dto.CheckoutConsumptionLine;
+import com.sevennstack.autostay.orders.domain.dto.CheckoutConsumptionPreview;
 import com.sevennstack.autostay.orders.domain.enums.OrderStatus;
 import com.sevennstack.autostay.orders.domain.repository.OrderRepository;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
@@ -50,6 +53,7 @@ public class OrdersUseCase {
     private final OrderRepository orderRepository;
     private final ProductCatalogUseCase productCatalogUseCase;
     private final InventoryUseCase inventoryUseCase;
+    private final BillingUseCase billingUseCase;
     private final AuditUserContext auditUserContext;
     private final Clock clock;
 
@@ -62,10 +66,12 @@ public class OrdersUseCase {
      * @param clock server clock for delivery timestamps
      */
     public OrdersUseCase(OrderRepository orderRepository, ProductCatalogUseCase productCatalogUseCase,
-            InventoryUseCase inventoryUseCase, AuditUserContext auditUserContext, Clock clock) {
+            InventoryUseCase inventoryUseCase, BillingUseCase billingUseCase,
+            AuditUserContext auditUserContext, Clock clock) {
         this.orderRepository = orderRepository;
         this.productCatalogUseCase = productCatalogUseCase;
         this.inventoryUseCase = inventoryUseCase;
+        this.billingUseCase = billingUseCase;
         this.auditUserContext = auditUserContext;
         this.clock = clock;
     }
@@ -83,6 +89,9 @@ public class OrdersUseCase {
 
         // Lock the stay before inserting so checkout and order creation serialize on the same row.
         lockActiveStay(actor, command.stayId());
+        if (billingUseCase.hasIssuedChargeForStay(actor, command.stayId())) {
+            throw new ConflictException("stay_charge_already_issued");
+        }
         List<ProductDetails> products = new ArrayList<>();
         BigDecimal orderTotal = BigDecimal.ZERO;
         for (OrderItemCommand item : command.items()) {
@@ -255,6 +264,39 @@ public class OrdersUseCase {
         return orderRepository.calculateConsumption(stayId);
     }
 
+    /** Previews uncharged delivered-order lines and counts kitchen orders without locking or writing.
+     *
+     * @param actor authenticated receptionist coordinating checkout
+     * @param stayId active stay identifier
+     * @return delivered consumption and pending-order count
+     */
+    public CheckoutConsumptionPreview checkoutPreview(AuthenticatedUser actor, int stayId) {
+        List<OrderDetails> orders = ordersForStay(actor, stayId);
+        List<CheckoutConsumptionLine> lines = new ArrayList<>();
+        BigDecimal consumptionAmount = BigDecimal.ZERO;
+        int pendingOrders = 0;
+
+        for (OrderDetails order : orders) {
+            if (order.status() == OrderStatus.CANCELLED || order.chargeId() != null) {
+                continue;
+            }
+            if (order.status() == OrderStatus.PENDING || order.status() == OrderStatus.PREPARING) {
+                pendingOrders++;
+                continue;
+            }
+            if (order.status() != OrderStatus.DELIVERED) {
+                continue;
+            }
+
+            consumptionAmount = consumptionAmount.add(order.total());
+            for (OrderItemDetails item : order.items()) {
+                lines.add(new CheckoutConsumptionLine(order.id(), item.productName(),
+                        item.quantity(), item.subtotal()));
+            }
+        }
+        return new CheckoutConsumptionPreview(consumptionAmount, lines, pendingOrders);
+    }
+
     /** Associates all non-cancelled orders with the charge created for checkout.
      *
      * @param actor authenticated receptionist coordinating checkout
@@ -278,6 +320,34 @@ public class OrdersUseCase {
         int updatedCount = orderRepository.attachToCharge(stayId, chargeId);
         if (updatedCount != expectedCount) {
             throw new ConflictException("order_already_charged");
+        }
+    }
+
+    /** Ensures retries of a partially paid checkout use only orders already linked to its charge.
+     *
+     * @param actor authenticated receptionist coordinating checkout
+     * @param stayId active stay identifier
+     * @param chargeId previously issued charge identifier
+     */
+    @Transactional
+    public void validateExistingChargeOrders(AuthenticatedUser actor, int stayId, int chargeId) {
+        if (chargeId < 1) {
+            throw new InvalidRequestException();
+        }
+        requireReceptionist(actor);
+        validateIdentifier(stayId);
+        StayOrderTarget stay = lockActiveStay(actor, stayId);
+        List<OrderState> orders = orderRepository.lockOrdersForStay(stay.id());
+        for (OrderState order : orders) {
+            if (order.status() == OrderStatus.CANCELLED) {
+                continue;
+            }
+            if (order.status() != OrderStatus.DELIVERED) {
+                throw new ConflictException("orders_not_ready_for_checkout");
+            }
+            if (!Integer.valueOf(chargeId).equals(order.chargeId())) {
+                throw new ConflictException("orders_changed_after_charge");
+            }
         }
     }
 

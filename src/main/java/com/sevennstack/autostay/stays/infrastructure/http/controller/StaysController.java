@@ -5,6 +5,7 @@ import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
 import com.sevennstack.autostay.stays.application.usecase.StaysUseCase;
 import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckInRequest;
 import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckInResponse;
+import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckoutPreviewResponse;
 import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckOutRequest;
 import com.sevennstack.autostay.stays.infrastructure.http.dto.CheckOutResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -21,6 +22,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -73,18 +75,46 @@ public class StaysController {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(response);
     }
 
-    /** Calculates and pays the final bill before completing the stay.
+    /** Returns the current charge estimate without recording billing or changing stay state.
      *
      * @param actor authenticated receptionist
      * @param stayId active stay identifier
-     * @param request payment method only; time and all amounts come from backend services
-     * @return completed stay, charge breakdown, and simulated receipt numbers
+     * @return authoritative charge and order preview
+     */
+    @GetMapping("/{stayId}/checkout-preview")
+    @Operation(operationId = "previewStayCheckout", summary = "Preview checkout charges",
+            description = "Calculates the stay's historical price, overtime, visit discount, reservation deposit, and delivered-order consumption without creating a charge or payment. Pending kitchen orders are reported separately and still block checkout.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Authoritative checkout preview", useReturnTypeSchema = true),
+            @ApiResponse(responseCode = "401", description = "Missing or invalid bearer token",
+                    content = @Content(schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "403", description = "Only receptionists in the stay's branch may preview checkout",
+                    content = @Content(schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "404", description = "Stay not found",
+                    content = @Content(schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "409", description = "Stay is not active, a charge was already issued, or reservation deposit is invalid",
+                    content = @Content(schema = @Schema(implementation = ApiError.class)))
+    })
+    public ResponseEntity<CheckoutPreviewResponse> previewCheckout(
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable @Positive int stayId) {
+        CheckoutPreviewResponse response = CheckoutPreviewResponse.from(
+                staysUseCase.checkoutPreview(actor, stayId));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
+    }
+
+    /** Applies a checkout installment and completes the stay only after the balance reaches zero.
+     *
+     * @param actor authenticated receptionist
+     * @param stayId active stay identifier
+     * @param request payment method and optional installment amount
+     * @return active stay with balance due, or completed stay after settlement
      */
     @PostMapping("/{stayId}/check-out")
     @Operation(operationId = "checkOutStay", summary = "Check out and settle an active stay",
-            description = "The backend resolves checkout time, consumption, deposit, open register, charge, payment, and room state in one transaction.")
+            description = "The backend resolves checkout time, consumption, deposit, open register, and charge in one transaction. An optional paymentAmount records an installment; when balanceDue is positive the stay remains ACTIVE and the room stays OCCUPIED. Retries reuse the issued charge. The stay and room are completed only when the balance reaches zero.")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Stay completed and account settled", useReturnTypeSchema = true),
+            @ApiResponse(responseCode = "200", description = "Installment recorded with balance due, or stay completed after settlement", useReturnTypeSchema = true),
             @ApiResponse(responseCode = "400", description = "invalid_request or unsupported payment method",
                     content = @Content(schema = @Schema(implementation = ApiError.class))),
             @ApiResponse(responseCode = "401", description = "Missing or invalid bearer token",
