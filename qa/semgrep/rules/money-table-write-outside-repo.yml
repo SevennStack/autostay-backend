@@ -1,0 +1,19 @@
+rules:
+  - id: autostay.money-table-write-outside-repo
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      SQL que escribe en una tabla monetaria (payment, charge, stay, reservation, cash_register_*, payment_refund,
+      customer_order*) fuera de infrastructure/db. Las escrituras monetarias deben pasar por un repositorio llamado
+      desde un caso de uso que fije el actor de auditoria (AuditUserContext.setCurrentUser) en la misma transaccion;
+      si no, audit_log queda con user_id NULL (hallazgo H-04, criterio 5 de EA-05).
+    metadata:
+      category: security
+      cwe: "CWE-778: Insufficient Logging"
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+    pattern-regex: '(?is)\b(update\s+(payment|charge|stay|reservation|cash_register_shift|cash_register_reopening|payment_refund|customer_order|customer_order_item)\s+set|delete\s+from\s+(payment|charge|stay|reservation|cash_register_shift|cash_register_reopening|payment_refund|customer_order|customer_order_item)\b|insert\s+into\s+(payment|charge|stay|reservation|cash_register_shift|cash_register_reopening|payment_refund|customer_order|customer_order_item)\b)'
+    paths:
+      include:
+        - "src/main/java/**"
+      exclude:
+        - "src/main/java/**/infrastructure/db/**"

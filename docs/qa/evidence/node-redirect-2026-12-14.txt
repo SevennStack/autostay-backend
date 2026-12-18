@@ -1,0 +1,9 @@
+"/rooms"                     -> acepta (ruta interna del router)
+"//evil.example"             -> rechaza
+"https://evil.example"       -> rechaza
+"javascript:alert(1)"        -> rechaza
+"/\\evil.example"            -> acepta (ruta interna del router)
+"/%2F/evil.example"          -> acepta (ruta interna del router)
+["/a"]                       -> rechaza
+undefined                    -> rechaza
+""                           -> rechaza

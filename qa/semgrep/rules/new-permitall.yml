@@ -1,0 +1,21 @@
+rules:
+  - id: autostay.new-permitall
+    languages: [java]
+    severity: ERROR
+    message: >-
+      permitAll() abre una ruta sin autenticacion. Las unicas permitidas hoy son POST /api/auth/login, la
+      documentacion Swagger (solo perfil local) y el despacho ASYNC. Cualquier otra ruta publica debe justificarse
+      y agregarse a esta lista (criterios 2 y 3 de EA-05).
+    metadata:
+      category: security
+      cwe: "CWE-306: Missing Authentication for Critical Function"
+      owasp: "A01:2021 - Broken Access Control"
+    patterns:
+      - pattern: $AUTH.permitAll()
+      - pattern-not: $A.requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+      - pattern-not: $A.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
+      - pattern-not: |
+          $A.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
+    paths:
+      include:
+        - "src/main/java/**"

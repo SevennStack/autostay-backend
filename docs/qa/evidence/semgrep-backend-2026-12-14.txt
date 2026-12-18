@@ -1,0 +1,401 @@
+                    
+                    
+┌──────────────────┐
+│ 25 Code Findings │
+└──────────────────┘
+                                                                                           
+    src/main/java/com/sevennstack/autostay/identity/infrastructure/db/DbUserRepository.java
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1                                                                
+          ❰❰ Blocking ❱❱
+          The input values included in SQL queries need to be passed in safely. Bind variables in prepared
+          statements can be used to easily mitigate the risk of SQL injection.                            
+          Details: https://sg.run/WD1A                                                                    
+                                                                                                          
+           82┆ long total = jdbc.queryForObject("SELECT count(*) FROM user_account u JOIN role r ON r.id =
+               u.role_id"                                                                                 
+           83┆         + where, Long.class, parameters.toArray());
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1.SQL_INJECTION-1.SQL_INJECTION_HIBERNATE-                       
+       1.SQL_INJECTION_VERTX-1.SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING-1                          
+          ❰❰ Blocking ❱❱
+          SQL Injection is a critical vulnerability that can lead to data or system compromise. By dynamically
+          generating SQL query strings, user input may be able to influence the logic of the SQL statement.   
+          This could lead to an adversary accessing information they should not have access to, or in some    
+          circumstances, being able to execute OS functionality or code.                                      
+                                                                                                              
+          Replace all dynamically generated SQL queries with parameterized queries. In situations where       
+          dynamic queries must be created, never use direct user input, but instead use a map or dictionary of
+          valid values and resolve them using a user supplied key.                                            
+                                                                                                              
+          For example, some database drivers do not allow parameterized queries for `>` or `<` comparison     
+          operators. In these cases, do not use a user supplied `>` or `<` value, but rather have the user    
+          supply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<` values
+          to be used in the construction of the dynamic query. The same goes for other queries where column or
+          table names are required but cannot be parameterized.                                               
+                                                                                                              
+          Example using `PreparedStatement` queries: ``` // Some userInput String userInput = "someUserInput";
+          // Your connection string String url = "..."; // Get a connection from the DB via the DriverManager 
+          Connection conn = DriverManager.getConnection(url); // Create a prepared statement PreparedStatement
+          st = conn.prepareStatement("SELECT name FROM table where name=?"); // Set each parameters value by  
+          the index (starting from 1) st.setString(1, userInput); // Execute query and get the result set     
+          ResultSet rs = st.executeQuery(); // Iterate over results while (rs.next()) {     // Get result for 
+          this row at the provided column number (starting from 1)     String result = rs.getString(1);     //
+          ... } // Close the ResultSet rs.close(); // Close the PreparedStatement st.close(); ```             
+                                                                                                              
+          For more information on SQL Injection see OWASP:                                                    
+          https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html            
+          Details: https://sg.run/W9PA                                                                        
+                                                                                                              
+           82┆ long total = jdbc.queryForObject("SELECT count(*) FROM user_account u JOIN role r ON r.id =
+               u.role_id"                                                                                 
+           83┆         + where, Long.class, parameters.toArray());
+   
+    ❯❱ gitlab.find_sec_bugs.CUSTOM_INJECTION-2
+          ❰❰ Blocking ❱❱
+          The method identified is susceptible to injection. The input should be validated and properly
+          escaped.                                                                                     
+          Details: https://sg.run/KyG6                                                                 
+                                                                                                       
+           82┆ long total = jdbc.queryForObject("SELECT count(*) FROM user_account u JOIN role r ON r.id =
+               u.role_id"                                                                                 
+           83┆         + where, Long.class, parameters.toArray());
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1                                                                
+          ❰❰ Blocking ❱❱
+          The input values included in SQL queries need to be passed in safely. Bind variables in prepared
+          statements can be used to easily mitigate the risk of SQL injection.                            
+          Details: https://sg.run/WD1A                                                                    
+                                                                                                          
+           99┆ List<User> content = jdbc.query(SELECT + where + order + " LIMIT ? OFFSET ?", MAPPER,
+               parameters.toArray());                                                               
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1.SQL_INJECTION-1.SQL_INJECTION_HIBERNATE-                       
+       1.SQL_INJECTION_VERTX-1.SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING-1                          
+          ❰❰ Blocking ❱❱
+          SQL Injection is a critical vulnerability that can lead to data or system compromise. By dynamically
+          generating SQL query strings, user input may be able to influence the logic of the SQL statement.   
+          This could lead to an adversary accessing information they should not have access to, or in some    
+          circumstances, being able to execute OS functionality or code.                                      
+                                                                                                              
+          Replace all dynamically generated SQL queries with parameterized queries. In situations where       
+          dynamic queries must be created, never use direct user input, but instead use a map or dictionary of
+          valid values and resolve them using a user supplied key.                                            
+                                                                                                              
+          For example, some database drivers do not allow parameterized queries for `>` or `<` comparison     
+          operators. In these cases, do not use a user supplied `>` or `<` value, but rather have the user    
+          supply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<` values
+          to be used in the construction of the dynamic query. The same goes for other queries where column or
+          table names are required but cannot be parameterized.                                               
+                                                                                                              
+          Example using `PreparedStatement` queries: ``` // Some userInput String userInput = "someUserInput";
+          // Your connection string String url = "..."; // Get a connection from the DB via the DriverManager 
+          Connection conn = DriverManager.getConnection(url); // Create a prepared statement PreparedStatement
+          st = conn.prepareStatement("SELECT name FROM table where name=?"); // Set each parameters value by  
+          the index (starting from 1) st.setString(1, userInput); // Execute query and get the result set     
+          ResultSet rs = st.executeQuery(); // Iterate over results while (rs.next()) {     // Get result for 
+          this row at the provided column number (starting from 1)     String result = rs.getString(1);     //
+          ... } // Close the ResultSet rs.close(); // Close the PreparedStatement st.close(); ```             
+                                                                                                              
+          For more information on SQL Injection see OWASP:                                                    
+          https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html            
+          Details: https://sg.run/W9PA                                                                        
+                                                                                                              
+           99┆ List<User> content = jdbc.query(SELECT + where + order + " LIMIT ? OFFSET ?", MAPPER,
+               parameters.toArray());                                                               
+                                                                                          
+    src/main/java/com/sevennstack/autostay/rooms/infrastructure/db/DbBranchRepository.java
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1                                                                
+          ❰❰ Blocking ❱❱
+          The input values included in SQL queries need to be passed in safely. Bind variables in prepared
+          statements can be used to easily mitigate the risk of SQL injection.                            
+          Details: https://sg.run/WD1A                                                                    
+                                                                                                          
+           42┆ long total = jdbcTemplate.queryForObject("SELECT count(*) FROM branch" + where, Long.class,
+               parameters.toArray());                                                                     
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1.SQL_INJECTION-1.SQL_INJECTION_HIBERNATE-                       
+       1.SQL_INJECTION_VERTX-1.SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING-1                          
+          ❰❰ Blocking ❱❱
+          SQL Injection is a critical vulnerability that can lead to data or system compromise. By dynamically
+          generating SQL query strings, user input may be able to influence the logic of the SQL statement.   
+          This could lead to an adversary accessing information they should not have access to, or in some    
+          circumstances, being able to execute OS functionality or code.                                      
+                                                                                                              
+          Replace all dynamically generated SQL queries with parameterized queries. In situations where       
+          dynamic queries must be created, never use direct user input, but instead use a map or dictionary of
+          valid values and resolve them using a user supplied key.                                            
+                                                                                                              
+          For example, some database drivers do not allow parameterized queries for `>` or `<` comparison     
+          operators. In these cases, do not use a user supplied `>` or `<` value, but rather have the user    
+          supply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<` values
+          to be used in the construction of the dynamic query. The same goes for other queries where column or
+          table names are required but cannot be parameterized.                                               
+                                                                                                              
+          Example using `PreparedStatement` queries: ``` // Some userInput String userInput = "someUserInput";
+          // Your connection string String url = "..."; // Get a connection from the DB via the DriverManager 
+          Connection conn = DriverManager.getConnection(url); // Create a prepared statement PreparedStatement
+          st = conn.prepareStatement("SELECT name FROM table where name=?"); // Set each parameters value by  
+          the index (starting from 1) st.setString(1, userInput); // Execute query and get the result set     
+          ResultSet rs = st.executeQuery(); // Iterate over results while (rs.next()) {     // Get result for 
+          this row at the provided column number (starting from 1)     String result = rs.getString(1);     //
+          ... } // Close the ResultSet rs.close(); // Close the PreparedStatement st.close(); ```             
+                                                                                                              
+          For more information on SQL Injection see OWASP:                                                    
+          https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html            
+          Details: https://sg.run/W9PA                                                                        
+                                                                                                              
+           42┆ long total = jdbcTemplate.queryForObject("SELECT count(*) FROM branch" + where, Long.class,
+               parameters.toArray());                                                                     
+   
+    ❯❱ gitlab.find_sec_bugs.CUSTOM_INJECTION-2
+          ❰❰ Blocking ❱❱
+          The method identified is susceptible to injection. The input should be validated and properly
+          escaped.                                                                                     
+          Details: https://sg.run/KyG6                                                                 
+                                                                                                       
+           42┆ long total = jdbcTemplate.queryForObject("SELECT count(*) FROM branch" + where, Long.class,
+               parameters.toArray());                                                                     
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1                                                                
+          ❰❰ Blocking ❱❱
+          The input values included in SQL queries need to be passed in safely. Bind variables in prepared
+          statements can be used to easily mitigate the risk of SQL injection.                            
+          Details: https://sg.run/WD1A                                                                    
+                                                                                                          
+           49┆ List<Branch> content = jdbcTemplate.query("SELECT id, name FROM branch" + where + order + "
+               LIMIT ? OFFSET ?",                                                                         
+           50┆         MAPPER, parameters.toArray());
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1.SQL_INJECTION-1.SQL_INJECTION_HIBERNATE-                       
+       1.SQL_INJECTION_VERTX-1.SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING-1                          
+          ❰❰ Blocking ❱❱
+          SQL Injection is a critical vulnerability that can lead to data or system compromise. By dynamically
+          generating SQL query strings, user input may be able to influence the logic of the SQL statement.   
+          This could lead to an adversary accessing information they should not have access to, or in some    
+          circumstances, being able to execute OS functionality or code.                                      
+                                                                                                              
+          Replace all dynamically generated SQL queries with parameterized queries. In situations where       
+          dynamic queries must be created, never use direct user input, but instead use a map or dictionary of
+          valid values and resolve them using a user supplied key.                                            
+                                                                                                              
+          For example, some database drivers do not allow parameterized queries for `>` or `<` comparison     
+          operators. In these cases, do not use a user supplied `>` or `<` value, but rather have the user    
+          supply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<` values
+          to be used in the construction of the dynamic query. The same goes for other queries where column or
+          table names are required but cannot be parameterized.                                               
+                                                                                                              
+          Example using `PreparedStatement` queries: ``` // Some userInput String userInput = "someUserInput";
+          // Your connection string String url = "..."; // Get a connection from the DB via the DriverManager 
+          Connection conn = DriverManager.getConnection(url); // Create a prepared statement PreparedStatement
+          st = conn.prepareStatement("SELECT name FROM table where name=?"); // Set each parameters value by  
+          the index (starting from 1) st.setString(1, userInput); // Execute query and get the result set     
+          ResultSet rs = st.executeQuery(); // Iterate over results while (rs.next()) {     // Get result for 
+          this row at the provided column number (starting from 1)     String result = rs.getString(1);     //
+          ... } // Close the ResultSet rs.close(); // Close the PreparedStatement st.close(); ```             
+                                                                                                              
+          For more information on SQL Injection see OWASP:                                                    
+          https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html            
+          Details: https://sg.run/W9PA                                                                        
+                                                                                                              
+           49┆ List<Branch> content = jdbcTemplate.query("SELECT id, name FROM branch" + where + order + "
+               LIMIT ? OFFSET ?",                                                                         
+           50┆         MAPPER, parameters.toArray());
+   
+    ❯❱ gitlab.find_sec_bugs.CUSTOM_INJECTION-2
+          ❰❰ Blocking ❱❱
+          The method identified is susceptible to injection. The input should be validated and properly
+          escaped.                                                                                     
+          Details: https://sg.run/KyG6                                                                 
+                                                                                                       
+           49┆ List<Branch> content = jdbcTemplate.query("SELECT id, name FROM branch" + where + order + "
+               LIMIT ? OFFSET ?",                                                                         
+            ⋮┆----------------------------------------
+           49┆ List<Branch> content = jdbcTemplate.query("SELECT id, name FROM branch" + where + order + "
+               LIMIT ? OFFSET ?",                                                                         
+            ⋮┆----------------------------------------
+           49┆ List<Branch> content = jdbcTemplate.query("SELECT id, name FROM branch" + where + order + "
+               LIMIT ? OFFSET ?",                                                                         
+                                                                                        
+    src/main/java/com/sevennstack/autostay/rooms/infrastructure/db/DbRoomRepository.java
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1                                                                
+          ❰❰ Blocking ❱❱
+          The input values included in SQL queries need to be passed in safely. Bind variables in prepared
+          statements can be used to easily mitigate the risk of SQL injection.                            
+          Details: https://sg.run/WD1A                                                                    
+                                                                                                          
+           53┆ long total = jdbcTemplate.queryForObject("SELECT count(*) FROM room" + where,
+           54┆         Long.class, parameters.toArray());
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1.SQL_INJECTION-1.SQL_INJECTION_HIBERNATE-                       
+       1.SQL_INJECTION_VERTX-1.SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING-1                          
+          ❰❰ Blocking ❱❱
+          SQL Injection is a critical vulnerability that can lead to data or system compromise. By dynamically
+          generating SQL query strings, user input may be able to influence the logic of the SQL statement.   
+          This could lead to an adversary accessing information they should not have access to, or in some    
+          circumstances, being able to execute OS functionality or code.                                      
+                                                                                                              
+          Replace all dynamically generated SQL queries with parameterized queries. In situations where       
+          dynamic queries must be created, never use direct user input, but instead use a map or dictionary of
+          valid values and resolve them using a user supplied key.                                            
+                                                                                                              
+          For example, some database drivers do not allow parameterized queries for `>` or `<` comparison     
+          operators. In these cases, do not use a user supplied `>` or `<` value, but rather have the user    
+          supply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<` values
+          to be used in the construction of the dynamic query. The same goes for other queries where column or
+          table names are required but cannot be parameterized.                                               
+                                                                                                              
+          Example using `PreparedStatement` queries: ``` // Some userInput String userInput = "someUserInput";
+          // Your connection string String url = "..."; // Get a connection from the DB via the DriverManager 
+          Connection conn = DriverManager.getConnection(url); // Create a prepared statement PreparedStatement
+          st = conn.prepareStatement("SELECT name FROM table where name=?"); // Set each parameters value by  
+          the index (starting from 1) st.setString(1, userInput); // Execute query and get the result set     
+          ResultSet rs = st.executeQuery(); // Iterate over results while (rs.next()) {     // Get result for 
+          this row at the provided column number (starting from 1)     String result = rs.getString(1);     //
+          ... } // Close the ResultSet rs.close(); // Close the PreparedStatement st.close(); ```             
+                                                                                                              
+          For more information on SQL Injection see OWASP:                                                    
+          https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html            
+          Details: https://sg.run/W9PA                                                                        
+                                                                                                              
+           53┆ long total = jdbcTemplate.queryForObject("SELECT count(*) FROM room" + where,
+           54┆         Long.class, parameters.toArray());
+   
+    ❯❱ gitlab.find_sec_bugs.CUSTOM_INJECTION-2
+          ❰❰ Blocking ❱❱
+          The method identified is susceptible to injection. The input should be validated and properly
+          escaped.                                                                                     
+          Details: https://sg.run/KyG6                                                                 
+                                                                                                       
+           53┆ long total = jdbcTemplate.queryForObject("SELECT count(*) FROM room" + where,
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1                                                                
+          ❰❰ Blocking ❱❱
+          The input values included in SQL queries need to be passed in safely. Bind variables in prepared
+          statements can be used to easily mitigate the risk of SQL injection.                            
+          Details: https://sg.run/WD1A                                                                    
+                                                                                                          
+           69┆ List<Room> rooms = jdbcTemplate.query("SELECT * FROM room" + where + order + " LIMIT ?
+               OFFSET ?",                                                                            
+           70┆         MAPPER, parameters.toArray());
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1.SQL_INJECTION-1.SQL_INJECTION_HIBERNATE-                       
+       1.SQL_INJECTION_VERTX-1.SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING-1                          
+          ❰❰ Blocking ❱❱
+          SQL Injection is a critical vulnerability that can lead to data or system compromise. By dynamically
+          generating SQL query strings, user input may be able to influence the logic of the SQL statement.   
+          This could lead to an adversary accessing information they should not have access to, or in some    
+          circumstances, being able to execute OS functionality or code.                                      
+                                                                                                              
+          Replace all dynamically generated SQL queries with parameterized queries. In situations where       
+          dynamic queries must be created, never use direct user input, but instead use a map or dictionary of
+          valid values and resolve them using a user supplied key.                                            
+                                                                                                              
+          For example, some database drivers do not allow parameterized queries for `>` or `<` comparison     
+          operators. In these cases, do not use a user supplied `>` or `<` value, but rather have the user    
+          supply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<` values
+          to be used in the construction of the dynamic query. The same goes for other queries where column or
+          table names are required but cannot be parameterized.                                               
+                                                                                                              
+          Example using `PreparedStatement` queries: ``` // Some userInput String userInput = "someUserInput";
+          // Your connection string String url = "..."; // Get a connection from the DB via the DriverManager 
+          Connection conn = DriverManager.getConnection(url); // Create a prepared statement PreparedStatement
+          st = conn.prepareStatement("SELECT name FROM table where name=?"); // Set each parameters value by  
+          the index (starting from 1) st.setString(1, userInput); // Execute query and get the result set     
+          ResultSet rs = st.executeQuery(); // Iterate over results while (rs.next()) {     // Get result for 
+          this row at the provided column number (starting from 1)     String result = rs.getString(1);     //
+          ... } // Close the ResultSet rs.close(); // Close the PreparedStatement st.close(); ```             
+                                                                                                              
+          For more information on SQL Injection see OWASP:                                                    
+          https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html            
+          Details: https://sg.run/W9PA                                                                        
+                                                                                                              
+           69┆ List<Room> rooms = jdbcTemplate.query("SELECT * FROM room" + where + order + " LIMIT ?
+               OFFSET ?",                                                                            
+           70┆         MAPPER, parameters.toArray());
+   
+    ❯❱ gitlab.find_sec_bugs.CUSTOM_INJECTION-2
+          ❰❰ Blocking ❱❱
+          The method identified is susceptible to injection. The input should be validated and properly
+          escaped.                                                                                     
+          Details: https://sg.run/KyG6                                                                 
+                                                                                                       
+           69┆ List<Room> rooms = jdbcTemplate.query("SELECT * FROM room" + where + order + " LIMIT ?
+               OFFSET ?",                                                                            
+            ⋮┆----------------------------------------
+           69┆ List<Room> rooms = jdbcTemplate.query("SELECT * FROM room" + where + order + " LIMIT ?
+               OFFSET ?",                                                                            
+            ⋮┆----------------------------------------
+           69┆ List<Room> rooms = jdbcTemplate.query("SELECT * FROM room" + where + order + " LIMIT ?
+               OFFSET ?",                                                                            
+                                                                                            
+    src/main/java/com/sevennstack/autostay/rooms/infrastructure/db/DbRoomTypeRepository.java
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1                                                                
+          ❰❰ Blocking ❱❱
+          The input values included in SQL queries need to be passed in safely. Bind variables in prepared
+          statements can be used to easily mitigate the risk of SQL injection.                            
+          Details: https://sg.run/WD1A                                                                    
+                                                                                                          
+           38┆ return jdbcTemplate.query("SELECT id, name, description FROM room_type WHERE id IN (" +
+               placeholders + ")",                                                                    
+           39┆         MAPPER, ids.toArray());
+   
+   ❯❯❱ gitlab.find_sec_bugs.SQL_INJECTION_SPRING_JDBC-1.SQL_INJECTION_JPA-1.SQL_INJECTION_JDO-1.SQL_INJECTION_JDBC-
+       1.SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE-1.SQL_INJECTION-1.SQL_INJECTION_HIBERNATE-                       
+       1.SQL_INJECTION_VERTX-1.SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING-1                          
+          ❰❰ Blocking ❱❱
+          SQL Injection is a critical vulnerability that can lead to data or system compromise. By dynamically
+          generating SQL query strings, user input may be able to influence the logic of the SQL statement.   
+          This could lead to an adversary accessing information they should not have access to, or in some    
+          circumstances, being able to execute OS functionality or code.                                      
+                                                                                                              
+          Replace all dynamically generated SQL queries with parameterized queries. In situations where       
+          dynamic queries must be created, never use direct user input, but instead use a map or dictionary of
+          valid values and resolve them using a user supplied key.                                            
+                                                                                                              
+          For example, some database drivers do not allow parameterized queries for `>` or `<` comparison     
+          operators. In these cases, do not use a user supplied `>` or `<` value, but rather have the user    
+          supply a `gt` or `lt` value. The alphabetical values are then used to look up the `>` and `<` values
+          to be used in the construction of the dynamic query. The same goes for other queries where column or
+          table names are required but cannot be parameterized.                                               
+                                                                                                              
+          Example using `PreparedStatement` queries: ``` // Some userInput String userInput = "someUserInput";
+          // Your connection string String url = "..."; // Get a connection from the DB via the DriverManager 
+          Connection conn = DriverManager.getConnection(url); // Create a prepared statement PreparedStatement
+          st = conn.prepareStatement("SELECT name FROM table where name=?"); // Set each parameters value by  
+          the index (starting from 1) st.setString(1, userInput); // Execute query and get the result set     
+          ResultSet rs = st.executeQuery(); // Iterate over results while (rs.next()) {     // Get result for 
+          this row at the provided column number (starting from 1)     String result = rs.getString(1);     //
+          ... } // Close the ResultSet rs.close(); // Close the PreparedStatement st.close(); ```             
+                                                                                                              
+          For more information on SQL Injection see OWASP:                                                    
+          https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html            
+          Details: https://sg.run/W9PA                                                                        
+                                                                                                              
+           38┆ return jdbcTemplate.query("SELECT id, name, description FROM room_type WHERE id IN (" +
+               placeholders + ")",                                                                    
+           39┆         MAPPER, ids.toArray());
+   
+    ❯❱ gitlab.find_sec_bugs.CUSTOM_INJECTION-2
+          ❰❰ Blocking ❱❱
+          The method identified is susceptible to injection. The input should be validated and properly
+          escaped.                                                                                     
+          Details: https://sg.run/KyG6                                                                 
+                                                                                                       
+           38┆ return jdbcTemplate.query("SELECT id, name, description FROM room_type WHERE id IN (" +
+               placeholders + ")",                                                                    
+            ⋮┆----------------------------------------
+           38┆ return jdbcTemplate.query("SELECT id, name, description FROM room_type WHERE id IN (" +
+               placeholders + ")",                                                                    

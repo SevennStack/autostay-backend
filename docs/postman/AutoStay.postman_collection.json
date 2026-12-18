@@ -1,0 +1,349 @@
+{
+  "info": {
+    "name": "AutoStay API",
+    "description": "Authentication, rooms, inventory, real-time board, housekeeping and supervision. Choose the role required by each folder; housekeeping writes require the assigned housekeeper and supervision requires the branch manager. Set task/staff/fault IDs locally. Run SSE manually, not through a sequential collection runner. Deletion is logical.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "username", "value": "admin", "type": "string" },
+    { "key": "password", "value": "admin1234", "type": "string" },
+    { "key": "newPassword", "value": "", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" },
+    { "key": "branchId", "value": "1", "type": "string" },
+    { "key": "productId", "value": "", "type": "string" },
+    { "key": "roomTypeId", "value": "", "type": "string" },
+    { "key": "roomId", "value": "", "type": "string" },
+    { "key": "cleaningTaskId", "value": "", "type": "string" },
+    { "key": "housekeeperId", "value": "", "type": "string" },
+    { "key": "faultReportId", "value": "", "type": "string" },
+    { "key": "roomNumber", "value": "QA101", "type": "string" },
+    { "key": "garageNumber", "value": "QG101", "type": "string" },
+    { "key": "page", "value": "0", "type": "string" },
+    { "key": "size", "value": "20", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "01 - Login",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Login succeeds', () => pm.response.to.have.status(200));",
+            "if (pm.response.code === 200) {",
+            "  const body = pm.response.json();",
+            "  pm.test('Bearer token returned', () => {",
+            "    pm.expect(body.token).to.be.a('string').and.not.empty;",
+            "    pm.expect(Object.keys(body)).to.eql(['token']);",
+            "  });",
+            "  pm.collectionVariables.set('accessToken', body.token);",
+            "} else {",
+            "  pm.collectionVariables.unset('accessToken');",
+            "}"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "02 - Current User",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/me" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('Current user is returned', () => pm.response.to.have.status(200));"]
+        }
+      }]
+    },
+    {
+      "name": "03 - Register Activity",
+      "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/activity" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Activity is registered', () => pm.response.to.have.status(200));",
+            "if (pm.response.code === 200) {",
+            "  pm.test('New expiration returned', () => pm.expect(pm.response.json()).to.have.property('expiresAt'));",
+            "}"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "Rooms - HU-01-02",
+      "item": [
+        {
+          "name": "01 - Accessible branches",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/branches?page={{page}}&size={{size}}&sort=name&direction=ASC" }
+        },
+        {
+          "name": "02 - Room type catalog",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/room-types" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "if (pm.response.code === 200 && pm.response.json().length) pm.collectionVariables.set('roomTypeId', pm.response.json()[0].id);"
+          ] } }]
+        },
+        {
+          "name": "03 - Register room",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/rooms",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"branchId\": {{branchId}},\n  \"roomTypeId\": {{roomTypeId}},\n  \"number\": \"{{roomNumber}}\",\n  \"garageNumber\": \"{{garageNumber}}\"\n}", "options": { "raw": { "language": "json" } } }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "if (pm.response.code === 201) pm.collectionVariables.set('roomId', pm.response.json().id); else pm.collectionVariables.unset('roomId');"
+          ] } }]
+        },
+        {
+          "name": "04 - Consult room and associations",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}" }
+        },
+        {
+          "name": "05 - List branch rooms including inactive",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/rooms?branchId={{branchId}}&page={{page}}&size={{size}}&sort=number&direction=ASC" }
+        },
+        {
+          "name": "06 - Update room",
+          "request": {
+            "method": "PUT", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"roomTypeId\": {{roomTypeId}},\n  \"number\": \"{{roomNumber}}\",\n  \"garageNumber\": \"{{garageNumber}}\"\n}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "07 - Start maintenance",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}/maintenance",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"note\":\"Revisión de jacuzzi\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "08 - Consult operational board",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/rooms?branchId={{branchId}}&page={{page}}&size={{size}}&sort=number&direction=ASC" }
+        },
+        {
+          "name": "09 - End maintenance",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}/maintenance" }
+        },
+        {
+          "name": "10 - Logical deletion",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}" }
+        },
+        {
+          "name": "11 - Reactivate (optional)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/admin/rooms/{{roomId}}/active",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"active\":true}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "12 - Filter available active rooms by type and code",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/rooms?branchId={{branchId}}&roomTypeId={{roomTypeId}}&status=AVAILABLE&active=true&q={{roomNumber}}&page={{page}}&size={{size}}&sort=statusSince&direction=DESC" }
+        }
+      ]
+    },
+    {
+      "name": "Inventory - Module 8",
+      "item": [
+        {
+          "name": "01 - Initialize stock balance (once per branch/product)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"minimumStock\":5}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "02 - Receive 12 units (each execution adds units)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}/entries",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"quantity\":12,\"note\":\"Supplier delivery\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "03 - Consult stock balance",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}" }
+        },
+        {
+          "name": "04 - List branch stock",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory?branchId={{branchId}}&page={{page}}&size={{size}}&sort=productName&direction=ASC" }
+        },
+        {
+          "name": "05 - Change minimum to 15 (creates low-stock alert after 12-unit entry)",
+          "request": {
+            "method": "PUT", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}/minimum",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"minimumStock\":15}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "06 - List low-stock products",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory?branchId={{branchId}}&lowStock=true&page={{page}}&size={{size}}&sort=stock&direction=ASC" }
+        },
+        {
+          "name": "07 - List unresolved alerts",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/alerts?branchId={{branchId}}&resolved=false&page={{page}}&size={{size}}&sort=createdAt&direction=DESC" }
+        },
+        {
+          "name": "08 - Consult movement history",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/admin/inventory/movements?branchId={{branchId}}&productId={{productId}}&page={{page}}&size={{size}}&sort=movedAt&direction=DESC" }
+        },
+        {
+          "name": "09 - Physical-count correction (signed delta; inspect balance afterward)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/admin/inventory/{{branchId}}/{{productId}}/adjustments",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"quantity\":-2,\"note\":\"Damaged cans counted\"}", "options": { "raw": { "language": "json" } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Room board - SSE (reception or management)",
+      "item": [
+        {
+          "name": "01 - Open event stream manually (stays open)",
+          "request": {
+            "method": "GET", "url": "{{baseUrl}}/api/rooms/events?branchId={{branchId}}",
+            "header": [{ "key": "Accept", "value": "text/event-stream" }]
+          }
+        },
+        {
+          "name": "02 - Fetch board on ready or change",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/rooms?branchId={{branchId}}&page={{page}}&size={{size}}&sort=number&direction=ASC" }
+        }
+      ]
+    },
+    {
+      "name": "Housekeeping - assigned housekeeper",
+      "item": [
+        {
+          "name": "01 - My tasks (read content, choose cleaningTaskId locally)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/cleaning-tasks/mine?page={{page}}&size={{size}}&sort=createdAt&direction=DESC" }
+        },
+        {
+          "name": "02 - Start my assigned task",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/cleaning-tasks/{{cleaningTaskId}}/start" }
+        },
+        {
+          "name": "03 - Confirm completion (inspect actual roomStatus)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/cleaning-tasks/{{cleaningTaskId}}/complete",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"notes\":\"Room checked and ready\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "04 - Active branch room selector",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/housekeeping/rooms?page={{page}}&size={{size}}&sort=number&direction=ASC" }
+        },
+        {
+          "name": "05 - Report fault (choose roomId from own branch)",
+          "request": {
+            "method": "POST", "url": "{{baseUrl}}/api/fault-reports",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"roomId\":{{roomId}},\"priority\":\"HIGH\",\"description\":\"Jacuzzi pump has no pressure\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "06 - My fault reports",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/fault-reports/mine?page={{page}}&size={{size}}&sort=reportedAt&direction=DESC" }
+        }
+      ]
+    },
+    {
+      "name": "Housekeeping supervision - branch manager",
+      "item": [
+        {
+          "name": "01 - Branch cleaning tasks",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/cleaning-tasks?status=PENDING,ASSIGNED,IN_PROGRESS,COMPLETED&page={{page}}&size={{size}}&sort=createdAt&direction=DESC" }
+        },
+        {
+          "name": "02 - Active housekeepers and workloads",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/housekeepers?page={{page}}&size={{size}}&sort=openTasks&direction=ASC" }
+        },
+        {
+          "name": "03 - Assign or reassign an open task",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/cleaning-tasks/{{cleaningTaskId}}/assignee",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"housekeeperId\":{{housekeeperId}}}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "04 - Open branch faults",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/fault-reports?status=OPEN&page={{page}}&size={{size}}&sort=reportedAt&direction=DESC" }
+        },
+        {
+          "name": "05 - Start repair",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/fault-reports/{{faultReportId}}/status",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"IN_REPAIR\"}", "options": { "raw": { "language": "json" } } }
+          }
+        },
+        {
+          "name": "06 - Resolve repair (does not skip unfinished cleaning)",
+          "request": {
+            "method": "PATCH", "url": "{{baseUrl}}/api/fault-reports/{{faultReportId}}/status",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"RESOLVED\",\"resolutionNotes\":\"Pump replaced and tested\"}", "options": { "raw": { "language": "json" } } }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Own password change - all roles (manual request)",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/password",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"currentPassword\":\"{{password}}\",\"newPassword\":\"{{newPassword}}\"}", "options": { "raw": { "language": "json" } } }
+      }
+    },
+    {
+      "name": "04 - Logout",
+      "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/logout" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('Logout succeeds', () => pm.response.to.have.status(204));"]
+        }
+      }]
+    },
+    {
+      "name": "05 - Reuse Revoked Token",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/me" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": ["pm.test('Revoked token is rejected', () => pm.response.to.have.status(401));"]
+        }
+      }]
+    }
+  ]
+}

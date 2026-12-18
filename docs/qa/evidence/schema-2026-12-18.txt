@@ -1,0 +1,182 @@
+== C2  Hash de contrasena: algoritmo y costo (solo el prefijo, nunca el hash completo)
+ prefijo_bcrypt | cuentas 
+----------------+---------
+ $2a$12$        |      25
+(1 row)
+
+== C2  Estado de credenciales: tokens guardados como digest (64 hex), nunca en claro
+ tokens | todos_son_sha256_hex 
+--------+----------------------
+     10 | t
+(1 row)
+
+== C4  Columnas de placa (texto plano en BD; el enmascarado debe hacerlo el servidor)
+  table_name  |     column_name      |     data_type     
+--------------+----------------------+-------------------
+ customer     | license_plate        | character varying
+ v_room_board | license_plate        | character varying
+ v_room_board | masked_license_plate | character varying
+(3 rows)
+
+== C4  Columnas que podrian guardar fotos o documentos de identidad (esperado: ninguna)
+ table_name | column_name | data_type 
+------------+-------------+-----------
+(0 rows)
+
+== C5  Tablas con movimiento de dinero
+       table_name        
+-------------------------
+ cash_register_reopening
+ cash_register_shift
+ charge
+ overtime_rate
+ payment
+ rate
+ reservation
+ stay
+(8 rows)
+
+== C5  Columnas de actor / momento / motivo por tabla monetaria (quien, cuando, por que)
+       table_name        |                                          columnas_de_rastro                                           
+-------------------------+-------------------------------------------------------------------------------------------------------
+ cash_register_reopening | manager_id, reopened_at, reason
+ cash_register_shift     | user_id, opened_at, status, closed_at, closed_by
+ charge                  | user_id, charged_at, status, void_reason
+ payment                 | user_id, paid_at, voided
+ reservation             | user_id, created_at, expected_arrival_at, status, closed_at, void_reason
+ stay                    | check_in_user_id, check_in_at, scheduled_end_at, check_out_user_id, check_out_at, status, void_reason
+(6 rows)
+
+== C5  Anulaciones: columnas que registran actor y momento de la anulacion (esperado: voided_by + voided_at)
+ table_name  | tiene_actor_de_anulacion | tiene_momento_de_anulacion | tiene_motivo 
+-------------+--------------------------+----------------------------+--------------
+ charge      | f                        | f                          | t
+ payment     | f                        | f                          | f
+ reservation | f                        | f                          | t
+ stay        | f                        | f                          | t
+(4 rows)
+
+== C5  Tablas de auditoria o historial
+      table_name       
+-----------------------
+ audit_log
+ flyway_schema_history
+ room_status_history
+(3 rows)
+
+== C5  Triggers/reglas que vuelvan append-only el rastro (conteo)
+ triggers | reglas 
+----------+--------
+       38 |      0
+(1 row)
+
+== C5  Que tablas tienen disparador de auditoria (INSERT/UPDATE) y cuales bloquean DELETE
+          tabla          | audita | bloquea_delete 
+-------------------------+--------+----------------
+ cash_register_reopening | t      | t
+ cash_register_shift     | t      | t
+ charge                  | t      | t
+ customer_order          | t      | t
+ customer_order_item     | t      | t
+ payment                 | t      | t
+ payment_refund          | t      | t
+ reservation             | t      | t
+ stay                    | t      | t
+ overtime_rate           | t      | f
+ rate                    | t      | f
+ audit_log               | f      | f
+ branch                  | f      | f
+ cleaning_task           | f      | f
+ customer                | f      | f
+ fault_report            | f      | f
+ inventory               | f      | f
+ inventory_movement      | f      | f
+ payment_method          | f      | f
+ product                 | f      | f
+ room                    | f      | f
+ room_status_history     | f      | f
+ surcharge_day           | f      | f
+ system_configuration    | f      | f
+ token_credential        | f      | f
+ user_account            | f      | f
+(26 rows)
+
+== C5  audit_log: filas por tabla y cuantas NO identifican al usuario (user_id NULL)
+       table_name        | operation | filas | sin_usuario 
+-------------------------+-----------+-------+-------------
+ cash_register_reopening | INSERT    |     1 |           0
+ cash_register_shift     | INSERT    |   124 |           0
+ cash_register_shift     | UPDATE    |   123 |           0
+ charge                  | INSERT    |  1420 |           0
+ customer_order          | INSERT    |   515 |           0
+ customer_order          | UPDATE    |   513 |           0
+ customer_order_item     | INSERT    |  1046 |           0
+ overtime_rate           | UPDATE    |     1 |           1
+ payment                 | INSERT    |  1657 |           0
+ payment                 | UPDATE    |     1 |           0
+ rate                    | UPDATE    |     4 |           4
+ reservation             | INSERT    |   130 |           0
+ stay                    | INSERT    |  1424 |           0
+ stay                    | UPDATE    |  1420 |           0
+(14 rows)
+
+== C5  Quien puede saltarse los disparadores: duenio de las tablas = usuario de la aplicacion
+ usuario_de_la_sesion | duenio_de_audit_log | es_superusuario | puede_truncar_audit_log 
+----------------------+---------------------+-----------------+-------------------------
+ autostay_qa          | autostay_qa         | t               | t
+(1 row)
+
+== H-05  Enmascarado de placa en la BD: funcion y vista (la columna completa sigue en v_room_board)
+ placa_6_caracteres | placa_5_caracteres | placa_4_caracteres 
+--------------------+--------------------+--------------------
+ A**123             | A*CDE              | ****
+(1 row)
+
+     column_name      
+----------------------
+ license_plate
+ masked_license_plate
+(2 rows)
+
+== H-01  Cuentas sembradas por rol (V1, V23, V25): activas y con el mismo hash de clave
+      rol      | cuentas | hashes_distintos 
+---------------+---------+------------------
+ Administrador |       1 |                1
+ Camarera      |       7 |                2
+ Cocina        |       3 |                1
+ Gerente       |       4 |                1
+ Recepcionista |      10 |                2
+(5 rows)
+
+== C5  payment_refund: columnas de rastro (no hay motivo)
+      column_name       
+------------------------
+ id
+ payment_id
+ reference
+ cash_register_shift_id
+ payment_method_id
+ amount
+ user_id
+ refunded_at
+(8 rows)
+
+== H-13  Tarifas: versiones por tipo/turno (si una tarifa se edita el mismo dia, no aparece fila nueva)
+ room_type_id | stay_shift_id | versiones | ultima_vigencia 
+--------------+---------------+-----------+-----------------
+            1 |             1 |         1 | 2026-12-18
+            1 |             2 |         1 | 2026-12-18
+            1 |             3 |         1 | 2026-12-18
+            1 |             4 |         1 | 2026-12-18
+(4 rows)
+
+== Datos sembrados: roles y usuarios por rol (demo)
+      rol      | usuarios 
+---------------+----------
+ Administrador |        1
+ Camarera      |        7
+ Cocina        |        3
+ Gerente       |        4
+ Recepcionista |       10
+(5 rows)
+
