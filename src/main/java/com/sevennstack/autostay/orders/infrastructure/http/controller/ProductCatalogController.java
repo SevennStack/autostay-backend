@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Exposes active products to users who register or prepare orders. */
+/** Exposes active products and branch-scoped stock to users who register or prepare orders. */
 @RestController
 @RequestMapping("/api/catalog/products")
 @Tag(name = "Product catalog", description = "Active products available to administrators, reception, and kitchen.")
@@ -41,10 +41,10 @@ public class ProductCatalogController {
         this.productCatalogUseCase = productCatalogUseCase;
     }
 
-    /** Returns only currently active products for order screens.
+    /** Returns active products and the authenticated branch's stock for order screens.
      *
      * @param actor authenticated administrator, receptionist, or kitchen user
-     * @return active products with current backend prices
+     * @return active products with current backend prices and branch stock when available
      */
     @GetMapping
     @Operation(operationId = "listActiveProducts", summary = "List active products for orders",
@@ -54,7 +54,7 @@ public class ProductCatalogController {
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor) {
         List<ProductResponse> responses = new ArrayList<>();
         for (var product : productCatalogUseCase.activeProducts(actor)) {
-            responses.add(ProductResponse.from(product));
+            responses.add(ProductResponse.fromCatalog(product));
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(responses);
     }
