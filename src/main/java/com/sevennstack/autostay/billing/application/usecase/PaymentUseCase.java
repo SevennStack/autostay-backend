@@ -73,6 +73,17 @@ public class PaymentUseCase {
         this.clock = clock;
     }
 
+    /** Returns configured payment methods to authorized operational roles.
+     *
+     * @param actor authenticated user requesting the catalog
+     * @return configured payment methods
+     */
+    @Transactional(readOnly = true)
+    public List<PaymentMethodDetails> listPaymentMethods(AuthenticatedUser actor) {
+        requirePaymentMethodReader(actor);
+        return paymentRepository.findPaymentMethods();
+    }
+
     /** Records an installment against an issued charge.
      *
      * @param actor authenticated receptionist assigned to the open register
@@ -569,6 +580,21 @@ public class PaymentUseCase {
             throw new InvalidRequestException("payment_method_not_supported");
         }
         return normalized;
+    }
+
+    /** Restricts payment-method catalog access to administrators, managers, and receptionists.
+     *
+     * @param actor authenticated user to check
+     */
+    private void requirePaymentMethodReader(AuthenticatedUser actor) {
+        if (actor == null || actor.userId() < 1) {
+            throw new ForbiddenException();
+        }
+        Role role = actor.role();
+        boolean canReadCatalog = role == Role.ADMINISTRATOR || role == Role.MANAGER || role == Role.RECEPTIONIST;
+        if (!canReadCatalog) {
+            throw new ForbiddenException();
+        }
     }
 
     /** Validates that the actor is a receptionist with a branch assignment.

@@ -102,7 +102,7 @@ public class DbPaymentRepository implements PaymentRepository {
     @Override
     public Optional<PaymentMethodDetails> findPaymentMethod(String code) {
         List<PaymentMethodDetails> matches = jdbcTemplate.query("""
-                SELECT id, code
+                SELECT id, code, name, is_cash
                 FROM payment_method
                 WHERE code = ?
                 """, PAYMENT_METHOD_MAPPER, code);
@@ -110,6 +110,16 @@ public class DbPaymentRepository implements PaymentRepository {
             return Optional.empty();
         }
         return Optional.of(matches.getFirst());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public List<PaymentMethodDetails> findPaymentMethods() {
+        return jdbcTemplate.query("""
+                SELECT id, code, name, is_cash
+                FROM payment_method
+                ORDER BY id
+                """, PAYMENT_METHOD_MAPPER);
     }
 
     /** {@inheritDoc} */
@@ -185,7 +195,8 @@ public class DbPaymentRepository implements PaymentRepository {
         /** {@inheritDoc} */
         @Override
         public PaymentMethodDetails mapRow(ResultSet row, int rowNumber) throws SQLException {
-            return new PaymentMethodDetails(row.getObject("id", Short.class), row.getString("code"));
+            return new PaymentMethodDetails(row.getObject("id", Short.class), row.getString("code"),
+                    row.getString("name"), row.getBoolean("is_cash"));
         }
     };
 
