@@ -1,17 +1,22 @@
 package com.sevennstack.autostay.billing.application.usecase;
 
+import com.sevennstack.autostay.billing.domain.dto.CashRegisterDetails;
+import com.sevennstack.autostay.billing.domain.dto.ChargeDetails;
 import com.sevennstack.autostay.billing.domain.dto.ChargeDraft;
+import com.sevennstack.autostay.billing.domain.dto.ChargeQuery;
 import com.sevennstack.autostay.billing.domain.dto.ChargeResult;
 import com.sevennstack.autostay.billing.domain.dto.ChargeStayContext;
 import com.sevennstack.autostay.billing.domain.dto.CreateChargeCommand;
 import com.sevennstack.autostay.billing.domain.dto.MonthlyVisitDiscountConfiguration;
 import com.sevennstack.autostay.billing.domain.repository.BillingRepository;
+import com.sevennstack.autostay.billing.domain.repository.CashRegisterRepository;
 import com.sevennstack.autostay.billing.domain.service.ReceiptNumberGenerator;
 import com.sevennstack.autostay.billing.domain.service.VisitDiscountCalculator;
 import com.sevennstack.autostay.pricing.domain.dto.StayPriceBreakdown;
 import com.sevennstack.autostay.pricing.domain.dto.StayPricingInput;
 import com.sevennstack.autostay.pricing.domain.service.StayPriceCalculator;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
+import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import com.sevennstack.autostay.shared.domain.enums.Role;
 import com.sevennstack.autostay.shared.domain.exception.ConflictException;
 import com.sevennstack.autostay.shared.domain.exception.ForbiddenException;
@@ -26,13 +31,14 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Creates final charges from the stay's historical pricing data. */
+/** Creates final charges and serves branch-scoped charge history. */
 @Service
 @Transactional(readOnly = true)
 public class BillingUseCase {
@@ -42,6 +48,7 @@ public class BillingUseCase {
     private static final String OVERTIME_INTERVAL_MINUTES_KEY = "pricing_overtime_interval_minutes";
 
     private final BillingRepository billingRepository;
+    private final CashRegisterRepository cashRegisterRepository;
     private final StayPriceCalculator stayPriceCalculator;
     private final SystemConfigurationReader configurationReader;
     private final VisitDiscountCalculator visitDiscountCalculator;
@@ -52,6 +59,7 @@ public class BillingUseCase {
     /** Creates the use case with its ports and business time zone.
      *
      * @param billingRepository billing persistence operations
+     * @param cashRegisterRepository current register lookup operations
      * @param stayPriceCalculator historical stay price calculation contract
      * @param configurationReader validated global configuration access
      * @param visitDiscountCalculator monthly discount calculation contract
@@ -59,17 +67,59 @@ public class BillingUseCase {
      * @param clock server clock used to validate and timestamp the charge
      * @param businessTimeZone configured time zone used to determine the visit month
      */
-    public BillingUseCase(BillingRepository billingRepository, StayPriceCalculator stayPriceCalculator,
+    public BillingUseCase(BillingRepository billingRepository, CashRegisterRepository cashRegisterRepository,
+            StayPriceCalculator stayPriceCalculator,
             SystemConfigurationReader configurationReader, VisitDiscountCalculator visitDiscountCalculator,
             ReceiptNumberGenerator receiptNumberGenerator, Clock clock,
             @Value("${app.business-time-zone}") String businessTimeZone) {
         this.billingRepository = billingRepository;
+        this.cashRegisterRepository = cashRegisterRepository;
         this.stayPriceCalculator = stayPriceCalculator;
         this.configurationReader = configurationReader;
         this.visitDiscountCalculator = visitDiscountCalculator;
         this.receiptNumberGenerator = receiptNumberGenerator;
         this.clock = clock;
         this.businessTimeZone = ZoneId.of(businessTimeZone);
+    }
+
+    /** Lists charges visible to the authenticated receptionist or branch manager.
+     *
+     * @param query filters and page options
+     * @param actor authenticated operational user
+     * @return matching charge history
+     */
+    public PageResult<ChargeDetails> listCharges(AuthenticatedUser actor, ChargeQuery query) {
+        requireChargeReader(actor);
+        if (query == null) {
+            throw new InvalidRequestException();
+        }
+        Integer registerId = currentRegisterId(actor);
+        if (actor.role() == Role.RECEPTIONIST && registerId == null) {
+            return new PageResult<>(List.of(), query.page(), query.size(), 0);
+        }
+        return billingRepository.findCharges(actor.branchId(), registerId, query);
+    }
+
+    /** Finds a charge visible to the authenticated receptionist or branch manager.
+     *
+     * @param actor authenticated operational user
+     * @param chargeId charge identifier
+     * @return charge receipt and payment history
+     */
+    public ChargeDetails getCharge(AuthenticatedUser actor, int chargeId) {
+        requireChargeReader(actor);
+        if (chargeId < 1) {
+            throw new InvalidRequestException();
+        }
+        Integer registerId = currentRegisterId(actor);
+        if (actor.role() == Role.RECEPTIONIST && registerId == null) {
+            throw new ResourceNotFoundException("charge_not_found");
+        }
+        Optional<ChargeDetails> charge = billingRepository.findCharge(chargeId, actor.branchId(), registerId);
+        if (charge.isEmpty()) {
+            throw new ResourceNotFoundException("charge_not_found");
+        }
+        return charge.get();
     }
 
     /** Creates one final charge without completing the stay or processing payment.
@@ -139,6 +189,27 @@ public class BillingUseCase {
                 || actor.branchId() == null || actor.branchId() < 1) {
             throw new ForbiddenException();
         }
+    }
+
+    /** Allows charge-history reads only for reception and management at an assigned branch. */
+    private void requireChargeReader(AuthenticatedUser actor) {
+        if (actor == null || actor.userId() < 1 || actor.branchId() == null || actor.branchId() < 1
+                || (actor.role() != Role.RECEPTIONIST && actor.role() != Role.MANAGER)) {
+            throw new ForbiddenException();
+        }
+    }
+
+    /** Returns the actor's current open register, or no scope for branch managers. */
+    private Integer currentRegisterId(AuthenticatedUser actor) {
+        if (actor.role() == Role.MANAGER) {
+            return null;
+        }
+        Optional<CashRegisterDetails> register = cashRegisterRepository.findCurrent(
+                actor.branchId(), actor.userId());
+        if (register.isEmpty()) {
+            return null;
+        }
+        return register.get().id();
     }
 
     /** Rejects invalid command values before any database locks are acquired.

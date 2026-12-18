@@ -1,29 +1,82 @@
 package com.sevennstack.autostay.billing.infrastructure.db;
 
 import com.sevennstack.autostay.billing.domain.dto.MonthlyVisitDiscountConfiguration;
+import com.sevennstack.autostay.billing.domain.dto.ChargeDetails;
 import com.sevennstack.autostay.billing.domain.dto.ChargeDraft;
+import com.sevennstack.autostay.billing.domain.dto.ChargePaymentDetails;
+import com.sevennstack.autostay.billing.domain.dto.ChargeQuery;
 import com.sevennstack.autostay.billing.domain.dto.ChargeResult;
 import com.sevennstack.autostay.billing.domain.dto.ChargeStayContext;
+import com.sevennstack.autostay.billing.domain.enums.ChargeStatus;
 import com.sevennstack.autostay.billing.domain.exception.InvalidSystemConfigurationException;
 import com.sevennstack.autostay.billing.domain.repository.BillingRepository;
+import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
-/** Reads billing configuration and stay counts using JDBC. */
+/** Reads billing configuration and charge records using JDBC. */
 @Repository
 public class DbBillingRepository implements BillingRepository {
     private static final String MINIMUM_VISITS_KEY = "monthly_visit_discount_min_visits";
     private static final String DISCOUNT_PERCENTAGE_KEY = "monthly_visit_discount_percentage";
+    private static final String CHARGE_SELECT = """
+            SELECT c.id, c.receipt_number, c.stay_id, c.cash_register_shift_id, c.charged_at,
+                   room.number AS room_number, room_type.name AS room_type, cashier.full_name AS cashier_name,
+                   c.shift_price, c.overtime_minutes, c.overtime_intervals, c.overtime_charge,
+                   c.consumption_amount, c.discount_percentage, c.discount_amount, c.applied_deposit,
+                   c.total,
+                   CASE WHEN c.status = 'VOIDED' THEN 0::numeric
+                        ELSE GREATEST(c.total - COALESCE((
+                            SELECT SUM(payment.amount)
+                            FROM payment
+                            WHERE payment.charge_id = c.id AND payment.voided = FALSE
+                        ), 0), 0)
+                   END AS balance_due,
+                   c.status
+            FROM charge c
+            JOIN stay ON stay.id = c.stay_id
+            JOIN room ON room.id = stay.room_id
+            JOIN rate ON rate.id = stay.rate_id
+            JOIN room_type ON room_type.id = rate.room_type_id
+            JOIN cash_register_shift register_shift ON register_shift.id = c.cash_register_shift_id
+            JOIN user_account cashier ON cashier.id = c.user_id
+            """;
+    private static final RowMapper<ChargeRecord> CHARGE_MAPPER = new RowMapper<>() {
+        /** Maps the persisted charge and room projection. */
+        @Override
+        public ChargeRecord mapRow(ResultSet row, int rowNumber) throws SQLException {
+            return new ChargeRecord(row.getInt("id"), row.getString("receipt_number"), row.getInt("stay_id"),
+                    row.getInt("cash_register_shift_id"), row.getTimestamp("charged_at").toInstant(),
+                    row.getString("room_number"), row.getString("room_type"), row.getString("cashier_name"),
+                    row.getBigDecimal("shift_price"), row.getInt("overtime_minutes"),
+                    row.getInt("overtime_intervals"), row.getBigDecimal("overtime_charge"),
+                    row.getBigDecimal("consumption_amount"), row.getBigDecimal("discount_percentage"),
+                    row.getBigDecimal("discount_amount"), row.getBigDecimal("applied_deposit"),
+                    row.getBigDecimal("total"), row.getBigDecimal("balance_due"),
+                    ChargeStatus.valueOf(row.getString("status")));
+        }
+    };
+    private static final RowMapper<ChargePaymentDetails> CHARGE_PAYMENT_MAPPER = new RowMapper<>() {
+        /** Maps one payment line for a charge receipt. */
+        @Override
+        public ChargePaymentDetails mapRow(ResultSet row, int rowNumber) throws SQLException {
+            return new ChargePaymentDetails(row.getInt("id"), row.getString("method_name"),
+                    row.getBigDecimal("amount"), row.getBoolean("voided"),
+                    row.getTimestamp("paid_at").toInstant());
+        }
+    };
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -181,6 +234,118 @@ public class DbBillingRepository implements BillingRepository {
                 draft.appliedDeposit(), draft.total());
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public PageResult<ChargeDetails> findCharges(int branchId, Integer cashRegisterShiftId,
+            ChargeQuery query) {
+        StringBuilder where = new StringBuilder(" WHERE register_shift.branch_id = ?");
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(branchId);
+        addChargeFilters(where, parameters, cashRegisterShiftId, query);
+
+        Long totalRows = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM charge c "
+                + "JOIN stay ON stay.id = c.stay_id JOIN room ON room.id = stay.room_id "
+                + "JOIN cash_register_shift register_shift ON register_shift.id = c.cash_register_shift_id"
+                + where, Long.class, parameters.toArray());
+        long total = Objects.requireNonNull(totalRows, "charge count must not be null");
+
+        List<Object> pageParameters = new ArrayList<>(parameters);
+        pageParameters.add(query.size());
+        pageParameters.add(query.offset());
+        List<ChargeRecord> records = jdbcTemplate.query(CHARGE_SELECT + where
+                + " ORDER BY c.charged_at DESC, c.id DESC LIMIT ? OFFSET ?",
+                CHARGE_MAPPER, pageParameters.toArray());
+        List<ChargeDetails> content = loadChargePayments(records);
+        return new PageResult<>(content, query.page(), query.size(), total);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional<ChargeDetails> findCharge(int chargeId, int branchId, Integer cashRegisterShiftId) {
+        StringBuilder where = new StringBuilder(" WHERE register_shift.branch_id = ? AND c.id = ?");
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(branchId);
+        parameters.add(chargeId);
+        if (cashRegisterShiftId != null) {
+            where.append(" AND c.cash_register_shift_id = ?");
+            parameters.add(cashRegisterShiftId);
+        }
+
+        List<ChargeRecord> records = jdbcTemplate.query(CHARGE_SELECT + where, CHARGE_MAPPER,
+                parameters.toArray());
+        if (records.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(loadChargePayments(records).getFirst());
+    }
+
+    /** Appends optional charge filters and their bound SQL parameters. */
+    private void addChargeFilters(StringBuilder where, List<Object> parameters,
+            Integer cashRegisterShiftId, ChargeQuery query) {
+        if (cashRegisterShiftId != null) {
+            where.append(" AND c.cash_register_shift_id = ?");
+            parameters.add(cashRegisterShiftId);
+        }
+        if (query.status() != null) {
+            where.append(" AND c.status = ?");
+            parameters.add(query.status().name());
+        }
+        if (query.from() != null) {
+            where.append(" AND c.charged_at >= ?");
+            parameters.add(Timestamp.from(query.from()));
+        }
+        if (query.to() != null) {
+            where.append(" AND c.charged_at <= ?");
+            parameters.add(Timestamp.from(query.to()));
+        }
+    }
+
+    /** Loads payment lines for a page of charges with one batched query. */
+    private List<ChargeDetails> loadChargePayments(List<ChargeRecord> records) {
+        if (records.isEmpty()) {
+            return List.of();
+        }
+
+        StringBuilder placeholders = new StringBuilder();
+        List<Object> paymentParameters = new ArrayList<>();
+        Map<Integer, List<ChargePaymentDetails>> paymentsByCharge = new HashMap<>();
+        for (int index = 0; index < records.size(); index++) {
+            if (index > 0) {
+                placeholders.append(", ");
+            }
+            placeholders.append("?");
+            int chargeId = records.get(index).chargeId();
+            paymentParameters.add(chargeId);
+            paymentsByCharge.put(chargeId, new ArrayList<>());
+        }
+
+        // Fetch all receipt payment lines in one query to avoid one lookup per charge.
+        String paymentSql = """
+                SELECT payment.id, payment.charge_id, payment_method.name AS method_name,
+                       payment.amount, payment.voided, payment.paid_at
+                FROM payment
+                JOIN payment_method ON payment_method.id = payment.payment_method_id
+                WHERE payment.charge_id IN (
+                """ + placeholders + ") ORDER BY payment.charge_id, payment.paid_at, payment.id";
+        List<ChargePaymentRow> paymentRows = jdbcTemplate.query(paymentSql, new RowMapper<>() {
+            /** Maps the charge identifier with its payment line. */
+            @Override
+            public ChargePaymentRow mapRow(ResultSet row, int rowNumber) throws SQLException {
+                return new ChargePaymentRow(row.getInt("charge_id"),
+                        CHARGE_PAYMENT_MAPPER.mapRow(row, rowNumber));
+            }
+        }, paymentParameters.toArray());
+        for (ChargePaymentRow paymentRow : paymentRows) {
+            paymentsByCharge.get(paymentRow.chargeId()).add(paymentRow.payment());
+        }
+
+        List<ChargeDetails> details = new ArrayList<>();
+        for (ChargeRecord record : records) {
+            details.add(record.toDetails(paymentsByCharge.get(record.chargeId())));
+        }
+        return details;
+    }
+
     /** Maps the locked stay and its historical price values from one result row.
      *
      * @param row result row
@@ -238,5 +403,24 @@ public class DbBillingRepository implements BillingRepository {
             throw new InvalidSystemConfigurationException("System configuration is not a valid decimal: "
                     + DISCOUNT_PERCENTAGE_KEY, exception);
         }
+    }
+
+    /** Holds a charge row before its batched payment lines are attached. */
+    private record ChargeRecord(int chargeId, String receiptNumber, int stayId, int cashRegisterShiftId,
+            Instant chargedAt, String roomNumber, String roomType, String cashierName,
+            BigDecimal shiftPrice, int overtimeMinutes, int overtimeIntervals, BigDecimal overtimeCharge,
+            BigDecimal consumptionAmount, BigDecimal discountPercentage, BigDecimal discountAmount,
+            BigDecimal appliedDeposit, BigDecimal total, BigDecimal balanceDue, ChargeStatus status) {
+        /** Builds a domain projection with its payment history. */
+        private ChargeDetails toDetails(List<ChargePaymentDetails> payments) {
+            return new ChargeDetails(chargeId, receiptNumber, stayId, cashRegisterShiftId, chargedAt,
+                    roomNumber, roomType, cashierName, shiftPrice, overtimeMinutes, overtimeIntervals,
+                    overtimeCharge, consumptionAmount, discountPercentage, discountAmount, appliedDeposit,
+                    total, balanceDue, status, payments);
+        }
+    }
+
+    /** Associates a charge identifier with one payment line. */
+    private record ChargePaymentRow(int chargeId, ChargePaymentDetails payment) {
     }
 }
