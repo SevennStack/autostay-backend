@@ -3,6 +3,7 @@ package com.sevennstack.autostay.orders.application.usecase;
 import com.sevennstack.autostay.billing.application.usecase.BillingUseCase;
 import com.sevennstack.autostay.inventory.application.usecase.InventoryUseCase;
 import com.sevennstack.autostay.inventory.domain.dto.StockAlert;
+import com.sevennstack.autostay.orders.application.event.OrderQueueChanged;
 import com.sevennstack.autostay.orders.application.model.KitchenOrderStatusResult;
 import com.sevennstack.autostay.orders.domain.dto.OrderCommand;
 import com.sevennstack.autostay.orders.domain.dto.OrderDetails;
@@ -30,6 +31,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,6 +58,7 @@ public class OrdersUseCase {
     private final BillingUseCase billingUseCase;
     private final AuditUserContext auditUserContext;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     /** Creates the order application service.
      *
@@ -64,16 +67,18 @@ public class OrdersUseCase {
      * @param inventoryUseCase inventory stock movement operations
      * @param auditUserContext authenticated user context for audited writes
      * @param clock server clock for delivery timestamps
+     * @param events publisher for the real-time kitchen channel
      */
     public OrdersUseCase(OrderRepository orderRepository, ProductCatalogUseCase productCatalogUseCase,
             InventoryUseCase inventoryUseCase, BillingUseCase billingUseCase,
-            AuditUserContext auditUserContext, Clock clock) {
+            AuditUserContext auditUserContext, Clock clock, ApplicationEventPublisher events) {
         this.orderRepository = orderRepository;
         this.productCatalogUseCase = productCatalogUseCase;
         this.inventoryUseCase = inventoryUseCase;
         this.billingUseCase = billingUseCase;
         this.auditUserContext = auditUserContext;
         this.clock = clock;
+        this.events = events;
     }
 
     /** Registers an order and deducts its stock within the same transaction.
@@ -118,6 +123,7 @@ public class OrdersUseCase {
             // Inventory owns stock mutation and the compensating movement contract.
             inventoryUseCase.deductForOrder(actor, itemId);
         }
+        events.publishEvent(new OrderQueueChanged(actor.branchId(), orderId, OrderStatus.PENDING.name()));
         return requireOrder(orderRepository.findOrder(orderId));
     }
 
@@ -219,6 +225,7 @@ public class OrdersUseCase {
             }
             lowStockAlerts = inventoryUseCase.currentLowStockAlertsForKitchen(actor, productIds);
         }
+        events.publishEvent(new OrderQueueChanged(order.branchId(), orderId, requestedStatus.name()));
         return new KitchenOrderStatusResult(updatedOrder, lowStockAlerts);
     }
 
@@ -254,6 +261,7 @@ public class OrdersUseCase {
         if (!orderRepository.updateStatus(orderId, OrderStatus.CANCELLED, null, null)) {
             throw new ConflictException("order_state_changed");
         }
+        events.publishEvent(new OrderQueueChanged(state.branchId(), orderId, OrderStatus.CANCELLED.name()));
         return requireOrder(orderRepository.findOrder(orderId));
     }
 

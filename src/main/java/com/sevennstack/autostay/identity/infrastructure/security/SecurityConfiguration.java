@@ -43,7 +43,7 @@ public class SecurityConfiguration {
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                     }
                     // The WebSocket handshake carries no bearer header; the channel authenticates its first message.
-                    auth.requestMatchers(HttpMethod.GET, "/ws/housekeeping").permitAll()
+                    auth.requestMatchers(HttpMethod.GET, "/ws/housekeeping", "/ws/kitchen").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                             .requestMatchers("/api/admin/**").hasRole("ADMINISTRATOR")
                             .requestMatchers(HttpMethod.GET, "/api/catalog/products")

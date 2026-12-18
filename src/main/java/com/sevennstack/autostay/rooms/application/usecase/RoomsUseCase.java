@@ -38,6 +38,7 @@ public class RoomsUseCase {
     private final RoomTypeRepository roomTypeRepository;
     private final RoomReadinessRepository roomReadinessRepository;
     private final Clock clock;
+    private final GaragesUseCase garagesUseCase;
 
     /** Creates the room use case with persistence and branch contracts.
      *
@@ -48,12 +49,14 @@ public class RoomsUseCase {
      * @param clock server clock
      */
     public RoomsUseCase(RoomRepository roomRepository, BranchRepository branchRepository,
-            RoomTypeRepository roomTypeRepository, RoomReadinessRepository roomReadinessRepository, Clock clock) {
+            RoomTypeRepository roomTypeRepository, RoomReadinessRepository roomReadinessRepository, Clock clock,
+            GaragesUseCase garagesUseCase) {
         this.roomRepository = roomRepository;
         this.branchRepository = branchRepository;
         this.roomTypeRepository = roomTypeRepository;
         this.roomReadinessRepository = roomReadinessRepository;
         this.clock = clock;
+        this.garagesUseCase = garagesUseCase;
     }
 
     /** Lists rooms with their type labels for an authorized branch. */
@@ -91,6 +94,7 @@ public class RoomsUseCase {
         requireType(roomTypeId);
         requireCode(number);
         requireCode(garageNumber);
+        garagesUseCase.requireUsable(branchId, garageNumber);
         int id = roomRepository.create(branchId, roomTypeId, number, garageNumber, clock.instant());
         return result(find(id, false));
     }
@@ -103,6 +107,8 @@ public class RoomsUseCase {
         requireCode(number);
         requireCode(garageNumber);
         Room room = find(id, true);
+        // solo se valida contra el catálogo cuando la habitación cambia de garaje
+        if (!garageNumber.equals(room.getGarageNumber())) garagesUseCase.requireUsable(room.getBranchId(), garageNumber);
         var previousStatus = room.getStatus();
         room.edit(roomTypeId, number, garageNumber);
         return saveChange(room, previousStatus, actor);
