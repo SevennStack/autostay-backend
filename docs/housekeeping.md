@@ -14,6 +14,12 @@ Important decisions against the original requirements and current backend conven
 
 The branch starts from updated `develop`, including orders, checkout, reservations and the team's V23 demo data. Housekeeping adds V24 without rewriting existing migrations or the team's demo data/diagrams.
 
+### Branch manager demo accounts
+
+V23's `gerente` account intentionally has no branch. It can use global manager board/report scope, but cannot supervise a branch's cleaning without an assigned branch. V25 adds `gerente<branchId>` for each of the three named demo branches (normally `gerente1`, `gerente2`, `gerente3`). These accounts reuse the existing demo manager's stored password hash; the migration contains no password literal and never overwrites an existing username. The global account is preserved.
+
+Use these branch-assigned accounts, or accounts assigned by an administrator, for cleaning supervision. On a fresh seeded database, all three demo managers successfully access `/api/cleaning-tasks`, `/api/housekeepers` and `/api/fault-reports`. Three local demo integration checks also verify the required rooms/types/garages, branch inventory and operational staff coverage.
+
 ## End-to-end flow
 
 1. Reception completes the existing financial check-out.
