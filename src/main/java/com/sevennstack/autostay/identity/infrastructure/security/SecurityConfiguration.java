@@ -56,6 +56,8 @@ public class SecurityConfiguration {
                                 .hasRole("HOUSEKEEPER")
                             .requestMatchers(HttpMethod.GET, "/api/cleaning-tasks", "/api/fault-reports", "/api/housekeepers")
                                 .hasRole("MANAGER")
+                            .requestMatchers(HttpMethod.GET, "/api/audit-log", "/api/reports/**")
+                                .hasRole("MANAGER")
                             .requestMatchers(HttpMethod.PATCH, "/api/cleaning-tasks/*/assignee", "/api/fault-reports/*/status")
                                 .hasRole("MANAGER")
                             .requestMatchers(HttpMethod.GET, "/api/rooms/events").hasAnyRole("MANAGER", "RECEPTIONIST")
