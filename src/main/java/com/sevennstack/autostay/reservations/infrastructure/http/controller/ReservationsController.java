@@ -1,6 +1,7 @@
 package com.sevennstack.autostay.reservations.infrastructure.http.controller;
 
 import com.sevennstack.autostay.reservations.application.model.ReservationCreationResult;
+import com.sevennstack.autostay.reservations.application.model.ReservationQuoteResult;
 import com.sevennstack.autostay.reservations.application.usecase.ReservationsUseCase;
 import com.sevennstack.autostay.reservations.domain.dto.ReservationDetails;
 import com.sevennstack.autostay.reservations.domain.dto.ReservationQuery;
@@ -10,6 +11,8 @@ import com.sevennstack.autostay.reservations.infrastructure.http.dto.Reservation
 import com.sevennstack.autostay.reservations.infrastructure.http.dto.ReservationCancellationResponse;
 import com.sevennstack.autostay.reservations.infrastructure.http.dto.ReservationListRequest;
 import com.sevennstack.autostay.reservations.infrastructure.http.dto.ReservationResponse;
+import com.sevennstack.autostay.reservations.infrastructure.http.dto.ReservationQuoteRequest;
+import com.sevennstack.autostay.reservations.infrastructure.http.dto.ReservationQuoteResponse;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
 import com.sevennstack.autostay.shared.domain.dto.PageResult;
 import com.sevennstack.autostay.shared.infrastructure.http.dto.ApiError;
@@ -68,6 +71,23 @@ public class ReservationsController {
         this.reservationsUseCase = reservationsUseCase;
     }
 
+    /** Returns an estimated reservation price and deposit without creating records or payments.
+     *
+     * @param actor authenticated receptionist
+     * @param request room, stay schedule, and expected arrival
+     * @return server-calculated reservation estimate
+     */
+    @PostMapping("/quote")
+    @Operation(operationId = "quoteReservation", summary = "Quote a reservation before collecting its deposit",
+            description = "Calculates the effective stay price, configured deposit, and no-show deadline. This read-only operation does not reserve the room, create a customer or reservation, or record a payment; final values are recalculated when the reservation is created.")
+    @ApiResponse(responseCode = "200", description = "Reservation estimate", useReturnTypeSchema = true)
+    public ResponseEntity<ReservationQuoteResponse> quote(
+            @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
+            @Valid @RequestBody ReservationQuoteRequest request) {
+        ReservationQuoteResult result = reservationsUseCase.quote(actor, request.toCommand());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ReservationQuoteResponse.from(result));
+    }
+
     /** Creates a reservation and collects the backend-calculated deposit.
      *
      * @param actor authenticated receptionist
@@ -82,7 +102,7 @@ public class ReservationsController {
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
             @Valid @RequestBody ReservationCreateRequest request) {
         ReservationCreationResult result = reservationsUseCase.create(actor, request.toCommand());
-        ReservationResponse response = ReservationResponse.from(result);
+        ReservationResponse response = ReservationResponse.from(result, actor);
         return ResponseEntity.created(URI.create("/api/reservations/" + result.reservation().id()))
                 .cacheControl(CacheControl.noStore()).body(response);
     }
@@ -103,7 +123,7 @@ public class ReservationsController {
         PageResult<ReservationDetails> result = reservationsUseCase.list(actor, request.toQuery());
         List<ReservationResponse> content = new ArrayList<>();
         for (ReservationDetails reservation : result.content()) {
-            content.add(ReservationResponse.from(reservation));
+            content.add(ReservationResponse.from(reservation, actor));
         }
         PageResponse<ReservationResponse> response = pageResponse(result, content);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
@@ -122,7 +142,7 @@ public class ReservationsController {
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
             @PathVariable @Positive int id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(ReservationResponse.from(reservationsUseCase.get(actor, id)));
+                .body(ReservationResponse.from(reservationsUseCase.get(actor, id), actor));
     }
 
     /** Cancels a pending reservation and optionally records a deposit refund.
@@ -142,7 +162,7 @@ public class ReservationsController {
             @Valid @RequestBody ReservationCancelRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
                 ReservationCancellationResponse.from(
-                        reservationsUseCase.cancel(actor, id, request.toCommand())));
+                        reservationsUseCase.cancel(actor, id, request.toCommand()), actor));
     }
 
     /** Checks in a reservation whose configured arrival grace period is still active.
@@ -159,7 +179,7 @@ public class ReservationsController {
             @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser actor,
             @PathVariable @Positive int id) {
         ReservationArrivalResponse response = ReservationArrivalResponse.from(
-                reservationsUseCase.checkIn(actor, id));
+                reservationsUseCase.checkIn(actor, id), actor);
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(response);
     }
 

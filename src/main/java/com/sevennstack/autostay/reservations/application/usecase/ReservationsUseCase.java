@@ -11,10 +11,12 @@ import com.sevennstack.autostay.pricing.domain.dto.StayPriceBreakdown;
 import com.sevennstack.autostay.reservations.application.model.ReservationCreationResult;
 import com.sevennstack.autostay.reservations.application.model.ReservationCancellationResult;
 import com.sevennstack.autostay.reservations.application.model.ReservationArrivalResult;
+import com.sevennstack.autostay.reservations.application.model.ReservationQuoteResult;
 import com.sevennstack.autostay.reservations.application.service.ReservationConfigurationService;
 import com.sevennstack.autostay.reservations.domain.dto.ReservationCommand;
 import com.sevennstack.autostay.reservations.domain.dto.ReservationCancellationCommand;
 import com.sevennstack.autostay.reservations.domain.dto.ReservationDetails;
+import com.sevennstack.autostay.reservations.domain.dto.ReservationQuoteCommand;
 import com.sevennstack.autostay.reservations.domain.dto.ReservationQuery;
 import com.sevennstack.autostay.reservations.domain.enums.ReservationStatus;
 import com.sevennstack.autostay.reservations.domain.repository.ReservationRepository;
@@ -40,6 +42,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -92,6 +95,30 @@ public class ReservationsUseCase {
         this.businessTimeZone = ZoneId.of(businessTimeZone);
     }
 
+    /** Calculates a reservation estimate without reserving the room or recording customer or payment data.
+     *
+     * @param actor authenticated receptionist
+     * @param command selected room, stay schedule, and arrival time
+     * @return estimated stay price, deposit, and no-show deadline
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReservationQuoteResult quote(AuthenticatedUser actor, ReservationQuoteCommand command) {
+        requireReceptionist(actor);
+        validateQuoteCommand(command);
+        if (!command.expectedArrivalAt().isAfter(clock.instant())) {
+            throw new InvalidRequestException("expected_arrival_must_be_future");
+        }
+
+        RoomResult room = roomsUseCase.getAvailableForReservationQuote(actor, command.roomId());
+        BigDecimal estimatedAmount = calculateEstimatedAmount(actor, room.roomTypeId(),
+                command.stayShiftId(), command.expectedArrivalAt());
+        var reservationConfiguration = configurationService.getCurrentConfiguration();
+        BigDecimal depositPercentage = reservationConfiguration.depositPercentage();
+        BigDecimal depositAmount = calculateDeposit(estimatedAmount, depositPercentage);
+        Instant expiresAt = command.expectedArrivalAt().plus(reservationConfiguration.noShowGracePeriod());
+        return new ReservationQuoteResult(estimatedAmount, depositPercentage, depositAmount, expiresAt);
+    }
+
     /** Creates a pending reservation and collects its configured deposit atomically.
      *
      * @param actor authenticated receptionist
@@ -110,20 +137,17 @@ public class ReservationsUseCase {
         // Establish the audit actor before room, customer, reservation, and payment writes.
         auditUserContext.setCurrentUser(actor.userId());
         RoomResult room = roomsUseCase.reserveForReservation(actor, command.roomId());
-        LocalDateTime localArrival = LocalDateTime.ofInstant(command.expectedArrivalAt(), businessTimeZone);
-        StayCheckInConfiguration stayConfiguration = pricingUseCase.resolveCheckInConfiguration(
-                actor, room.roomTypeId(), command.stayShiftId(), localArrival);
-        StayPriceBreakdown quote = pricingUseCase.quote(actor, room.roomTypeId(), command.stayShiftId(),
-                localArrival, stayConfiguration.scheduledEndAt());
-        BigDecimal estimatedAmount = normalizeEstimatedAmount(quote.totalPrice());
-        BigDecimal depositPercentage = configurationService.getCurrentConfiguration().depositPercentage();
+        BigDecimal estimatedAmount = calculateEstimatedAmount(actor, room.roomTypeId(),
+                command.stayShiftId(), command.expectedArrivalAt());
+        var reservationConfiguration = configurationService.getCurrentConfiguration();
+        BigDecimal depositPercentage = reservationConfiguration.depositPercentage();
         BigDecimal depositAmount = calculateDeposit(estimatedAmount, depositPercentage);
         CustomerIdentity customer = staysUseCase.resolveReservationCustomer(actor,
                 new CustomerIdentityCommand(command.licensePlate(), command.anonymousCode()));
 
         int reservationId = reservationRepository.create(command, customer.id(), actor.userId(),
                 estimatedAmount, depositPercentage, depositAmount, now);
-        ReservationDetails reservation = find(reservationId);
+        ReservationDetails reservation = find(reservationId, reservationConfiguration.noShowGracePeriod());
 
         // Charge the exact backend-calculated deposit; a payment failure rolls back the reservation and room lock.
         PaymentResult depositPayment = null;
@@ -299,7 +323,13 @@ public class ReservationsUseCase {
         if (query == null) {
             throw new InvalidRequestException();
         }
-        return reservationRepository.findByBranch(requireBranch(actor), query);
+        PageResult<ReservationDetails> page = reservationRepository.findByBranch(requireBranch(actor), query);
+        var noShowGracePeriod = configurationService.getNoShowGracePeriod();
+        List<ReservationDetails> reservations = new ArrayList<>(page.content().size());
+        for (ReservationDetails reservation : page.content()) {
+            reservations.add(withExpiration(reservation, noShowGracePeriod));
+        }
+        return new PageResult<>(reservations, page.page(), page.size(), page.totalElements());
     }
 
     /** Returns one reservation only when it belongs to the actor's branch.
@@ -331,6 +361,35 @@ public class ReservationsUseCase {
         }
     }
 
+    /** Validates the room, schedule, and arrival values for a quote.
+     *
+     * @param command quote input to validate
+     */
+    private void validateQuoteCommand(ReservationQuoteCommand command) {
+        if (command == null || command.roomId() <= 0 || command.stayShiftId() <= 0
+                || command.expectedArrivalAt() == null) {
+            throw new InvalidRequestException();
+        }
+    }
+
+    /** Uses the authoritative pricing module to calculate a stay estimate.
+     *
+     * @param actor authenticated reservation operator
+     * @param roomTypeId selected room type
+     * @param stayShiftId selected stay schedule
+     * @param expectedArrivalAt planned arrival timestamp
+     * @return normalized estimated stay amount
+     */
+    private BigDecimal calculateEstimatedAmount(AuthenticatedUser actor, int roomTypeId,
+            int stayShiftId, Instant expectedArrivalAt) {
+        LocalDateTime localArrival = LocalDateTime.ofInstant(expectedArrivalAt, businessTimeZone);
+        StayCheckInConfiguration stayConfiguration = pricingUseCase.resolveCheckInConfiguration(
+                actor, roomTypeId, stayShiftId, localArrival);
+        StayPriceBreakdown quote = pricingUseCase.quote(actor, roomTypeId, stayShiftId,
+                localArrival, stayConfiguration.scheduledEndAt());
+        return normalizeEstimatedAmount(quote.totalPrice());
+    }
+
     /** Ensures estimated amount fits the database currency column. */
     private BigDecimal normalizeEstimatedAmount(BigDecimal amount) {
         if (amount == null || amount.signum() <= 0) {
@@ -351,11 +410,32 @@ public class ReservationsUseCase {
 
     /** Loads persisted reservation details or reports a missing reservation. */
     private ReservationDetails find(int id) {
+        return find(id, configurationService.getNoShowGracePeriod());
+    }
+
+    /** Loads persisted details and adds the configured no-show deadline.
+     *
+     * @param id reservation identifier
+     * @param noShowGracePeriod configured grace period
+     * @return reservation details including its deadline
+     */
+    private ReservationDetails find(int id, Duration noShowGracePeriod) {
         var reservation = reservationRepository.findById(id);
         if (reservation.isEmpty()) {
             throw new ResourceNotFoundException("reservation_not_found");
         }
-        return reservation.get();
+        return withExpiration(reservation.get(), noShowGracePeriod);
+    }
+
+    /** Adds the current configured no-show grace period to a reservation arrival.
+     *
+     * @param reservation reservation details to enrich
+     * @param noShowGracePeriod configured grace period
+     * @return reservation details including its deadline
+     */
+    private ReservationDetails withExpiration(ReservationDetails reservation, Duration noShowGracePeriod) {
+        Instant expiresAt = reservation.expectedArrivalAt().plus(noShowGracePeriod);
+        return reservation.withExpiresAt(expiresAt);
     }
 
     /** Resolves the actor's assigned branch for reservation reads. */
