@@ -10,10 +10,11 @@ import java.time.Instant;
  * @param openedAt opening timestamp
  * @param openingAmount initial cash float
  * @param cashPayments non-voided cash payments
+ * @param cashRefunds cash refunds returned from the drawer
  * @param expectedCash server-calculated total expected in the drawer
  */
 public record CashRegisterSummaryResponse(int cashRegisterId, Instant openedAt, BigDecimal openingAmount,
-        BigDecimal cashPayments, BigDecimal expectedCash) {
+        BigDecimal cashPayments, BigDecimal cashRefunds, BigDecimal expectedCash) {
     /** Converts a calculated summary into its HTTP representation.
      *
      * @param summary calculated cash summary
@@ -21,6 +22,6 @@ public record CashRegisterSummaryResponse(int cashRegisterId, Instant openedAt, 
      */
     public static CashRegisterSummaryResponse from(CashRegisterSummary summary) {
         return new CashRegisterSummaryResponse(summary.cashRegisterId(), summary.openedAt(),
-                summary.openingAmount(), summary.cashPayments(), summary.expectedCash());
+                summary.openingAmount(), summary.cashPayments(), summary.cashRefunds(), summary.expectedCash());
     }
 }

@@ -9,8 +9,9 @@ import java.time.Instant;
  * @param openedAt opening timestamp
  * @param openingAmount initial cash float
  * @param cashPayments non-voided cash payments recorded in the register
- * @param expectedCash opening float plus cash payments
+ * @param cashRefunds cash refunds recorded in the register
+ * @param expectedCash opening float plus payments less cash refunds
  */
 public record CashRegisterSummary(int cashRegisterId, Instant openedAt, BigDecimal openingAmount,
-        BigDecimal cashPayments, BigDecimal expectedCash) {
+        BigDecimal cashPayments, BigDecimal cashRefunds, BigDecimal expectedCash) {
 }

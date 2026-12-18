@@ -10,6 +10,7 @@ public interface StayRepository {
      * @param roomId occupied room identifier
      * @param customerId resolved customer identifier
      * @param stayShiftId purchased stay shift
+     * @param reservationId reservation being fulfilled, or null for a direct check-in
      * @param checkInUserId authenticated receptionist identifier
      * @param checkInAt server-generated check-in instant
      * @param scheduledEndAt scheduled end instant
@@ -18,6 +19,7 @@ public interface StayRepository {
      * @param surchargePercentage surcharge captured at check-in
      * @return created stay identifier
      */
-    int create(int roomId, int customerId, int stayShiftId, int checkInUserId, Instant checkInAt,
-            Instant scheduledEndAt, int rateId, int overtimeRateId, BigDecimal surchargePercentage);
+    int create(int roomId, int customerId, int stayShiftId, Integer reservationId, int checkInUserId,
+            Instant checkInAt, Instant scheduledEndAt, int rateId, int overtimeRateId,
+            BigDecimal surchargePercentage);
 }

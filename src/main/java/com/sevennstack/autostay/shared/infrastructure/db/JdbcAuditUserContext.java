@@ -26,4 +26,10 @@ public class JdbcAuditUserContext implements AuditUserContext {
         jdbcTemplate.queryForObject("SELECT set_config('app.user_id', ?, true)", String.class,
                 Integer.toString(userId));
     }
+
+    /** {@inheritDoc} */
+    @Override
+    public void clearCurrentUser() {
+        jdbcTemplate.queryForObject("SELECT set_config('app.user_id', '', true)", String.class);
+    }
 }

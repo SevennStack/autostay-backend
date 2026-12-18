@@ -6,6 +6,7 @@ import com.sevennstack.autostay.billing.domain.dto.PaymentDraft;
 import com.sevennstack.autostay.billing.domain.dto.PaymentMethodDetails;
 import com.sevennstack.autostay.billing.domain.dto.ReservationPaymentTarget;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 /** Defines persistence operations required to record and void payments. */
@@ -37,6 +38,13 @@ public interface PaymentRepository {
      * @return amount of non-voided payments
      */
     BigDecimal sumPaymentsForReservation(int reservationId);
+
+    /** Locks and lists active payments linked to one reservation in identifier order.
+     *
+     * @param reservationId reservation identifier
+     * @return non-voided deposit payments
+     */
+    List<PaymentDetails> findActivePaymentsForReservationForUpdate(int reservationId);
 
     /** Finds a configured payment method by its stable code.
      *

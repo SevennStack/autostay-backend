@@ -1,6 +1,7 @@
 package com.sevennstack.autostay.stays.application.usecase;
 
 import com.sevennstack.autostay.pricing.application.usecase.PricingUseCase;
+import com.sevennstack.autostay.pricing.domain.dto.StayCheckInConfiguration;
 import com.sevennstack.autostay.rooms.application.model.RoomResult;
 import com.sevennstack.autostay.rooms.application.usecase.RoomsUseCase;
 import com.sevennstack.autostay.shared.domain.dto.AuthenticatedUser;
@@ -11,6 +12,8 @@ import com.sevennstack.autostay.shared.domain.exception.InvalidRequestException;
 import com.sevennstack.autostay.shared.domain.service.AuditUserContext;
 import com.sevennstack.autostay.stays.application.model.StayCheckInResult;
 import com.sevennstack.autostay.stays.domain.dto.CheckInCommand;
+import com.sevennstack.autostay.stays.domain.dto.CheckInReservationCommand;
+import com.sevennstack.autostay.stays.domain.dto.CustomerIdentityCommand;
 import com.sevennstack.autostay.stays.domain.dto.CustomerIdentity;
 import com.sevennstack.autostay.stays.domain.enums.StayStatus;
 import com.sevennstack.autostay.stays.domain.repository.CustomerRepository;
@@ -80,14 +83,52 @@ public class StaysUseCase {
         var pricing = pricingUseCase.resolveCheckInConfiguration(
                 actor, assignedRoom.roomTypeId(), command.stayShiftId(), localCheckIn);
         CustomerIdentity customer = resolveCustomer(identifiers);
-        Instant scheduledEndAt = pricing.scheduledEndAt().atZone(businessTimeZone).toInstant();
-        int stayId = stayRepository.create(assignedRoom.id(), customer.id(), command.stayShiftId(), actor.userId(),
-                checkInAt, scheduledEndAt, pricing.rateId(), pricing.overtimeRateId(),
-                pricing.surchargePercentage());
+        return persistStay(actor, assignedRoom, customer.id(), command.stayShiftId(), null,
+                checkInAt, pricing);
+    }
 
-        return new StayCheckInResult(stayId, assignedRoom.id(), customer.id(), command.stayShiftId(),
-                checkInAt, scheduledEndAt, pricing.rateId(), pricing.overtimeRateId(),
-                pricing.surchargePercentage(), StayStatus.ACTIVE);
+    /** Registers an active stay linked to a reservation and occupies its reserved room atomically.
+     *
+     * @param actor authenticated receptionist
+     * @param command persisted reservation values and authorized check-in timestamp
+     * @return created stay with its historical pricing references
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public StayCheckInResult checkInReservation(AuthenticatedUser actor, CheckInReservationCommand command) {
+        requireReceptionist(actor);
+        if (command == null || command.reservationId() <= 0 || command.roomId() <= 0
+                || command.customerId() <= 0 || command.stayShiftId() <= 0 || command.checkInAt() == null
+                || command.checkInAt().isAfter(clock.instant())) {
+            throw new InvalidRequestException();
+        }
+        auditUserContext.setCurrentUser(actor.userId());
+
+        // Occupy only a reserved room; the reservation use case has already locked and validated its record.
+        RoomResult assignedRoom = roomsUseCase.assignReservedForReservation(actor, command.roomId());
+        LocalDateTime localCheckIn = LocalDateTime.ofInstant(command.checkInAt(), businessTimeZone);
+        StayCheckInConfiguration pricing = pricingUseCase.resolveCheckInConfiguration(
+                actor, assignedRoom.roomTypeId(), command.stayShiftId(), localCheckIn);
+        return persistStay(actor, assignedRoom, command.customerId(), command.stayShiftId(),
+                command.reservationId(), command.checkInAt(), pricing);
+    }
+
+    /** Resolves or creates a customer using the same identity rules as check-in.
+     *
+     * @param actor authenticated receptionist
+     * @param command customer identifiers
+     * @return resolved customer and identifiers
+     */
+    @Transactional
+    public CustomerIdentity resolveReservationCustomer(AuthenticatedUser actor, CustomerIdentityCommand command) {
+        requireReceptionist(actor);
+        if (command == null) {
+            throw new InvalidRequestException();
+        }
+
+        // Keep customer identity persistence owned by the stays module for both check-in and reservations.
+        CustomerIdentifiers identifiers = normalizeIdentifiers(command.licensePlate(), command.anonymousCode());
+        auditUserContext.setCurrentUser(actor.userId());
+        return resolveCustomer(identifiers);
     }
 
     /** Validates the selected room and stay shift identifiers.
@@ -106,7 +147,17 @@ public class StaysUseCase {
      * @return validated customer identifiers
      */
     private CustomerIdentifiers normalizeIdentifiers(CheckInCommand command) {
-        String licensePlate = trimToNull(command.licensePlate());
+        return normalizeIdentifiers(command.licensePlate(), command.anonymousCode());
+    }
+
+    /** Normalizes and validates a pair of customer identifiers.
+     *
+     * @param suppliedLicensePlate optional vehicle plate
+     * @param suppliedAnonymousCode optional anonymous customer code
+     * @return normalized identifiers
+     */
+    private CustomerIdentifiers normalizeIdentifiers(String suppliedLicensePlate, String suppliedAnonymousCode) {
+        String licensePlate = trimToNull(suppliedLicensePlate);
         if (licensePlate != null) {
             licensePlate = licensePlate.toUpperCase(Locale.ROOT);
             if (licensePlate.length() < 5 || licensePlate.length() > 10
@@ -114,7 +165,7 @@ public class StaysUseCase {
                 throw new InvalidRequestException("invalid_license_plate");
             }
         }
-        String anonymousCode = trimToNull(command.anonymousCode());
+        String anonymousCode = trimToNull(suppliedAnonymousCode);
         if (anonymousCode != null && anonymousCode.length() > 12) {
             throw new InvalidRequestException("invalid_anonymous_code");
         }
@@ -153,6 +204,18 @@ public class StaysUseCase {
             }
         }
         return new CustomerIdentity(existing.id(), licensePlate, anonymousCode);
+    }
+
+    /** Persists a stay with the resolved price snapshot and optional reservation link. */
+    private StayCheckInResult persistStay(AuthenticatedUser actor, RoomResult room, int customerId,
+            int stayShiftId, Integer reservationId, Instant checkInAt, StayCheckInConfiguration pricing) {
+        Instant scheduledEndAt = pricing.scheduledEndAt().atZone(businessTimeZone).toInstant();
+        int stayId = stayRepository.create(room.id(), customerId, stayShiftId, reservationId,
+                actor.userId(), checkInAt, scheduledEndAt, pricing.rateId(), pricing.overtimeRateId(),
+                pricing.surchargePercentage());
+        return new StayCheckInResult(stayId, room.id(), customerId, stayShiftId,
+                checkInAt, scheduledEndAt, pricing.rateId(), pricing.overtimeRateId(),
+                pricing.surchargePercentage(), StayStatus.ACTIVE);
     }
 
     /** Rejects a supplied identifier that conflicts with the matched customer. */

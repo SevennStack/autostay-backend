@@ -6,6 +6,7 @@ import java.time.Instant;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
+/** Represents a room and validates its operational state transitions. */
 @Getter
 @AllArgsConstructor
 public class Room {
@@ -52,6 +53,37 @@ public class Room {
 
     public void assignDirectly(Instant now) {
         requireAvailable();
+        transitionTo(RoomStatus.OCCUPIED, now);
+    }
+
+    /** Reserves an available room for a pending reservation.
+     *
+     * @param now server timestamp for the status transition
+     */
+    public void reserve(Instant now) {
+        requireAvailable();
+        transitionTo(RoomStatus.RESERVED, now);
+    }
+
+    /** Releases a reservation and makes the room available again.
+     *
+     * @param now server timestamp for the status transition
+     */
+    public void releaseReservation(Instant now) {
+        if (!active || status != RoomStatus.RESERVED) {
+            throw new ConflictException("room_not_reserved");
+        }
+        transitionTo(RoomStatus.AVAILABLE, now);
+    }
+
+    /** Occupies a reserved room when its guest arrives.
+     *
+     * @param now server timestamp for the status transition
+     */
+    public void occupyReserved(Instant now) {
+        if (!active || status != RoomStatus.RESERVED) {
+            throw new ConflictException("room_not_reserved");
+        }
         transitionTo(RoomStatus.OCCUPIED, now);
     }
 

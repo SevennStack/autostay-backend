@@ -27,9 +27,17 @@ public class ReservationConfigurationService {
      */
     public ReservationConfiguration getCurrentConfiguration() {
         // Resolve both reservation rules from the shared global configuration table.
-        int noShowGracePeriodMinutes = configurationReader.requirePositiveInteger(NO_SHOW_GRACE_PERIOD_MINUTES_KEY);
         return new ReservationConfiguration(
                 configurationReader.requirePercentage(DEPOSIT_PERCENTAGE_KEY),
-                Duration.ofMinutes(noShowGracePeriodMinutes));
+                getNoShowGracePeriod());
+    }
+
+    /** Returns the current no-show grace period used by reservation operations and the room board.
+     *
+     * @return configured grace period
+     */
+    public Duration getNoShowGracePeriod() {
+        int minutes = configurationReader.requirePositiveInteger(NO_SHOW_GRACE_PERIOD_MINUTES_KEY);
+        return Duration.ofMinutes(minutes);
     }
 }
